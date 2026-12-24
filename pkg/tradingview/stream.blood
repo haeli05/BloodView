@@ -1,0 +1,403 @@
+namespace tradingview
+
+pub enum TvCommand {
+    SetCredentials(market_core.TvCredentials),
+    SubscribeChart { pane_id: u64, symbol: str, tf: market_core.Timeframe, bars: u64 },
+    RequestMoreHistory { pane_id: u64, extra_bars: u64 },
+    WatchSymbols { symbols: Vec<str> },
+    Search { query: str },
+    Reconnect,
+    Shutdown,
+}
+
+priv enum PollOutcome { Timeout, Got(http.WsEvent), NoneEvent, Error }
+
+priv fn poll_next(mut conn: http.WsConn) -> PollOutcome needs { std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Net } {
+    let r: Option<PollOutcome> = try {
+        match conn.next_event(http.read_deadline(std.sys.Clock.now(), 50u64))? {
+            .Some(ev) => .Some(PollOutcome.Got(move ev)),
+            .None => .Some(PollOutcome.NoneEvent),
+        }
+    } catch {
+        e => {
+            match e {
+                .Transport(http.FetchError.Timeout {}) => .Some(PollOutcome.Timeout),
+                _ => .Some(PollOutcome.Error),
+            }
+        }
+    }
+    match r {
+        .Some(v) => v,
+        .None => PollOutcome.Error,
+    }
+}
+
+priv fn try_send_text(mut conn: http.WsConn, text: str) -> bool needs { std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Net } {
+    try {
+        conn.send_text(text, http.read_deadline(std.sys.Clock.now(), 5000u64))?
+        true
+    } catch {
+        e => false,
+    }
+}
+
+priv fn try_send_json(mut conn: http.WsConn, payload: str) -> bool needs { std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Net } {
+    try_send_text(mut conn, encode_frame(payload))
+}
+
+priv fn try_emit(event_tx: std.sync.Sink<market_core.MarketEvent>, move ev: market_core.MarketEvent) {
+    let _ = event_tx.try_send(move ev)
+}
+
+priv fn do_search(event_tx: std.sync.Sink<market_core.MarketEvent>, query: str) needs { http.Client } {
+    let result: Option<Vec<market_core.Listing>> = try {
+        .Some(search_symbols(query, "")?)
+    } catch {
+        e => .None,
+    }
+    match result {
+        .Some(items) => try_emit(event_tx, move market_core.MarketEvent.SearchResults { query: query.clone(), items: move items }),
+        .None => try_emit(event_tx, move market_core.MarketEvent.Error { message: "symbol search failed" }),
+    }
+    return
+}
+
+pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sink<market_core.MarketEvent>, initial_creds: market_core.TvCredentials) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client } {
+    let creds: market_core.TvCredentials = market_core.TvCredentials.clone_creds(initial_creds)
+    let pending_trigger: bool = false
+    let pend_is_watch: bool = false
+    let pend_pane: u64 = 0
+    let pend_symbol: str = ""
+    let pend_tf: market_core.Timeframe = market_core.Timeframe.M15
+    let pend_bars: u64 = 50
+    let pend_watch: Vec<str> = []
+    while true {
+        if !pending_trigger {
+            let got_trigger: bool = false
+            while !got_trigger {
+                let cmd: TvCommand = try {
+                    cmd_rx.recv()?
+                } catch {
+                    e => return,
+                }
+                match cmd {
+                    .Shutdown => return,
+                    .SetCredentials(c) => {
+                        creds = c
+                    }
+                    .Search { query } => do_search(event_tx, query),
+                    .Reconnect => (),
+                    .RequestMoreHistory { .. } => (),
+                    .SubscribeChart { pane_id, symbol, tf, bars } => {
+                        pend_is_watch = false
+                        pend_pane = pane_id
+                        pend_symbol = symbol.clone()
+                        pend_tf = tf
+                        pend_bars = bars
+                        got_trigger = true
+                    }
+                    .WatchSymbols { symbols } => {
+                        pend_is_watch = true
+                        pend_watch = move symbols
+                        got_trigger = true
+                    }
+                }
+            }
+        } else {
+            pending_trigger = false
+        }
+        let auth_opt: Option<TvAuthSession> = try {
+            .Some(resolve_auth(creds)?)
+        } catch {
+            e => .None,
+        }
+        let auth: TvAuthSession = match auth_opt {
+            .Some(a) => a,
+            .None => {
+                try_emit(event_tx, move market_core.MarketEvent.Error { message: "auth failed" })
+                continue
+            }
+        }
+        let conn_opt: Option<http.WsConn> = try {
+            .Some(http.WsConn.connect(auth.ws_url, [("Origin", TV_ORIGIN), ("User-Agent", TV_USER_AGENT)], .None, http.WsDialConfig {})?)
+        } catch {
+            e => .None,
+        }
+        let conn: http.WsConn = match conn_opt {
+            .Some(c) => c,
+            .None => {
+                try_emit(event_tx, move market_core.MarketEvent.Error { message: "websocket connect failed" })
+                continue
+            }
+        }
+        let cs: str = try {
+            random_session_id("cs")?
+        } catch {
+            e => "cs_fallback",
+        }
+        let qs: str = try {
+            random_session_id("qs")?
+        } catch {
+            e => "qs_fallback",
+        }
+        let have_chart: bool = !pend_is_watch
+        let have_quote: bool = true
+        let chart_cs: str = cs.clone()
+        let chart_series_id: str = "ser_1"
+        let chart_s_id: str = try {
+            random_session_id("s")?
+        } catch {
+            e => "s_fallback",
+        }
+        if !auth.auth_token.is_empty() && auth.auth_token != "unauthorized_user_token" {
+            try_send_json(mut conn, msg_set_auth_token(auth.auth_token))
+        }
+        try_send_json(mut conn, msg_set_locale("en", "US"))
+        try_send_json(mut conn, msg_chart_create_session(cs))
+        try_send_json(mut conn, msg_switch_timezone(cs, "Etc/UTC"))
+        try_send_json(mut conn, msg_quote_create_session(qs))
+        try_send_json(mut conn, msg_quote_set_fields(qs))
+        if pend_is_watch {
+            try_send_json(mut conn, msg_quote_add_symbols(qs, pend_watch.view_of()))
+        } else {
+            try_send_json(mut conn, msg_resolve_symbol(cs, "main", pend_symbol.clone(), "regular", "default"))
+            try_send_json(mut conn, msg_create_series(cs, chart_series_id, chart_s_id, "chart", market_core.Timeframe.tv_resolution(pend_tf), pend_bars))
+            try_send_json(mut conn, msg_quote_add_symbols(qs, [pend_symbol.clone()]))
+        }
+        let poll_done: bool = false
+        let pend_from_poll: bool = false
+        let reconnect_pending: bool = false
+        while !poll_done {
+            match poll_next(mut conn) {
+                .Timeout => {
+                    match cmd_rx.try_recv() {
+                        .Ok(cmd) => {
+                            match cmd {
+                                .Shutdown => {
+                                    conn.close(http.WsClose.normal(), 2000u64)
+                                    return
+                                }
+                                .SetCredentials(c) => {
+                                    creds = c
+                                }
+                                .Search { query } => do_search(event_tx, query),
+                                .Reconnect => {
+                                    reconnect_pending = true
+                                    poll_done = true
+                                }
+                                .RequestMoreHistory { pane_id, extra_bars } => {
+                                    if have_chart {
+                                        try_send_json(mut conn, msg_request_more_data(chart_cs, chart_series_id, extra_bars))
+                                    }
+                                }
+                                .WatchSymbols { symbols } => {
+                                    if have_quote {
+                                        try_send_json(mut conn, msg_quote_add_symbols(qs, symbols.view_of()))
+                                    }
+                                }
+                                .SubscribeChart { pane_id, symbol, tf, bars } => {
+                                    pend_is_watch = false
+                                    pend_pane = pane_id
+                                    pend_symbol = symbol.clone()
+                                    pend_tf = tf
+                                    pend_bars = bars
+                                    pend_from_poll = true
+                                    poll_done = true
+                                }
+                            }
+                        }
+                        .Err(_) => (),
+                    }
+                }
+                .NoneEvent => (),
+                .Error => {
+                    poll_done = true
+                }
+                .Got(ev) => {
+                    match ev {
+                        .Opened { .. } => (),
+                        .Ping(_) => (),
+                        .Pong(_) => (),
+                        .Closed(_) => {
+                            poll_done = true
+                        }
+                        .Message(msg) => {
+                            match msg {
+                                .Binary(_) => (),
+                                .Text(s) => {
+                                    let frames: Vec<TvFrame> = try {
+                                        decode_frames(s)?
+                                    } catch {
+                                        e => [],
+                                    }
+                                    for frame in frames {
+                                        match frame {
+                                            .Heartbeat { id } => {
+                                                try_send_text(mut conn, encode_heartbeat(id))
+                                            }
+                                            .Message { json } => {
+                                                match parse_packet(json) {
+                                                    .Hello { .. } => (),
+                                                    .SymbolResolved { .. } => (),
+                                                    .SeriesCompleted => (),
+                                                    .Other { .. } => (),
+                                                    .ProtocolError { method, detail } => {
+                                                        let msg_out: str = "${method}: ${detail}"
+                                                        try_emit(event_tx, move market_core.MarketEvent.Error { message: msg_out })
+                                                    }
+                                                    .QuoteData { quote } => {
+                                                        try_emit(event_tx, move market_core.MarketEvent.QuoteUpdate { quote: quote })
+                                                    }
+                                                    .TimescaleUpdate { bars } => {
+                                                        if have_chart {
+                                                            try_emit(event_tx, move market_core.MarketEvent.Snapshot { pane_id: pend_pane, symbol: pend_symbol.clone(), tf: pend_tf, bars: move bars })
+                                                        }
+                                                    }
+                                                    .DataUpdate { bars } => {
+                                                        if have_chart {
+                                                            for bar in bars {
+                                                                try_emit(event_tx, move market_core.MarketEvent.BarUpdate { pane_id: pend_pane, bar: bar })
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        conn.abort()
+        if pend_from_poll || reconnect_pending {
+            pending_trigger = true
+        }
+    }
+}
+
+pub fn smoke_test_live(symbol: str, creds: market_core.TvCredentials) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client } fails { market_core.ProviderError } {
+    let _found: Vec<market_core.Listing> = try {
+        search_symbols(symbol, "")?
+    } catch {
+        e => fail .Network { detail: "symbol search failed" },
+    }
+    let auth: TvAuthSession = resolve_auth(creds)?
+    let cs: str = try {
+        random_session_id("cs")?
+    } catch {
+        e => fail .Network { detail: "random failed" },
+    }
+    let qs: str = try {
+        random_session_id("qs")?
+    } catch {
+        e => fail .Network { detail: "random failed" },
+    }
+    let s_id: str = try {
+        random_session_id("s")?
+    } catch {
+        e => fail .Network { detail: "random failed" },
+    }
+    let conn: http.WsConn = try {
+        http.WsConn.connect(auth.ws_url, [("Origin", TV_ORIGIN), ("User-Agent", TV_USER_AGENT)], .None, http.WsDialConfig {})?
+    } catch {
+        e => fail .Network { detail: "websocket connect failed" },
+    }
+    let send_failed: bool = false
+    if !auth.auth_token.is_empty() && auth.auth_token != "unauthorized_user_token" {
+        if !try_send_json(mut conn, msg_set_auth_token(auth.auth_token)) {
+            send_failed = true
+        }
+    }
+    if !try_send_json(mut conn, msg_set_locale("en", "US")) {
+        send_failed = true
+    }
+    if !try_send_json(mut conn, msg_chart_create_session(cs)) {
+        send_failed = true
+    }
+    if !try_send_json(mut conn, msg_switch_timezone(cs, "Etc/UTC")) {
+        send_failed = true
+    }
+    if !try_send_json(mut conn, msg_resolve_symbol(cs, "main", symbol, "regular", "default")) {
+        send_failed = true
+    }
+    if !try_send_json(mut conn, msg_create_series(cs, "ser_1", s_id, "chart", "15", 50u64)) {
+        send_failed = true
+    }
+    if !try_send_json(mut conn, msg_quote_create_session(qs)) {
+        send_failed = true
+    }
+    if !try_send_json(mut conn, msg_quote_set_fields(qs)) {
+        send_failed = true
+    }
+    if !try_send_json(mut conn, msg_quote_add_symbols(qs, [symbol.clone()])) {
+        send_failed = true
+    }
+    if send_failed {
+        conn.abort()
+        fail .Network { detail: "websocket send failed" }
+    }
+    let bars_seen: u64 = 0
+    let quotes_seen: u64 = 0
+    let done: bool = false
+    let iter: u64 = 0
+    while iter < 160 && !done {
+        iter += 1
+        match poll_next(mut conn) {
+            .Timeout => (),
+            .NoneEvent => (),
+            .Error => {
+                done = true
+            }
+            .Got(ev) => {
+                match ev {
+                    .Opened { .. } => (),
+                    .Ping(_) => (),
+                    .Pong(_) => (),
+                    .Closed(_) => {
+                        done = true
+                    }
+                    .Message(msg) => {
+                        match msg {
+                            .Binary(_) => (),
+                            .Text(s) => {
+                                let frames: Vec<TvFrame> = try {
+                                    decode_frames(s)?
+                                } catch {
+                                    e => [],
+                                }
+                                for frame in frames {
+                                    match frame {
+                                        .Heartbeat { id } => {
+                                            try_send_text(mut conn, encode_heartbeat(id))
+                                        }
+                                        .Message { json } => {
+                                            match parse_packet(json) {
+                                                .TimescaleUpdate { bars } => {
+                                                    bars_seen += bars.len()
+                                                }
+                                                .DataUpdate { bars } => {
+                                                    bars_seen += bars.len()
+                                                }
+                                                .QuoteData { .. } => {
+                                                    quotes_seen += 1
+                                                }
+                                                _ => (),
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    conn.abort()
+    let out: str = "smoke ok symbol=${symbol} bars=${bars_seen} quotes=${quotes_seen} ws_url="
+    out.push(auth.ws_url)
+    out
+}

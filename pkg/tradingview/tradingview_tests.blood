@@ -1,0 +1,328 @@
+namespace tradingview
+
+test "framing: version is 0.1.0" {
+    assert version() ==  "0.1.0"
+}
+
+test "framing: encode_frame uses byte length prefix" {
+    assert encode_frame("hello") ==  "~m~5~m~hello"
+    assert encode_frame("") ==  "~m~0~m~"
+    assert encode_frame("{\"m\":\"x\"}") ==  "~m~9~m~{\"m\":\"x\"}"
+}
+
+test "framing: encode_heartbeat" {
+    assert encode_heartbeat("42") ==  "~h~42"
+    assert encode_heartbeat("0") ==  "~h~0"
+}
+
+test "framing: utf16_len counts code units" {
+    assert utf16_len("") ==  0
+    assert utf16_len("hello") ==  5
+    assert utf16_len("héllo") ==  5
+    assert utf16_len("😀") ==  2
+    assert utf16_len("a😀b") ==  4
+}
+
+test "framing: decode single frame" {
+    let frames: Vec<TvFrame> = decode_frames("~m~5~m~hello")?
+    assert frames.len() ==  1
+    match frames[0] {
+        .Message { json } => assert json ==  "hello",
+        .Heartbeat { .. } => assert false,
+    }
+}
+
+test "framing: decode heartbeat" {
+    let frames: Vec<TvFrame> = decode_frames("~h~7")?
+    assert frames.len() ==  1
+    match frames[0] {
+        .Heartbeat { id } => assert id ==  "7",
+        .Message { .. } => assert false,
+    }
+}
+
+test "framing: decode concatenated frames" {
+    let frames: Vec<TvFrame> = decode_frames("~m~2~m~hi~m~3~m~bye~h~9")?
+    assert frames.len() ==  3
+    match frames[0] {
+        .Message { json } => assert json ==  "hi",
+        .Heartbeat { .. } => assert false,
+    }
+    match frames[1] {
+        .Message { json } => assert json ==  "bye",
+        .Heartbeat { .. } => assert false,
+    }
+    match frames[2] {
+        .Heartbeat { id } => assert id ==  "9",
+        .Message { .. } => assert false,
+    }
+}
+
+test "framing: decode empty input" {
+    let frames: Vec<TvFrame> = decode_frames("")?
+    assert frames.len() ==  0
+}
+
+test "framing: decode rejects oversized frame" {
+    let ok: bool = try {
+        decode_frames("~m~4194305~m~x")?
+        true
+    } catch {
+        e => false,
+    }
+    assert !ok
+    let ok2: bool = try {
+        decode_frames("~m~99999999~m~x")?
+        true
+    } catch {
+        e => false,
+    }
+    assert !ok2
+}
+
+test "framing: decode rejects truncated frame" {
+    let ok: bool = try {
+        decode_frames("~m~10~m~abc")?
+        true
+    } catch {
+        e => false,
+    }
+    assert !ok
+}
+
+test "framing: decode rejects malformed header" {
+    let ok: bool = try {
+        decode_frames("hello")?
+        true
+    } catch {
+        e => false,
+    }
+    assert !ok
+}
+
+test "protocol: msg_set_auth_token contains token" {
+    let s: str = msg_set_auth_token("tok123")
+    assert s.contains("set_auth_token")
+    assert s.contains("tok123")
+}
+
+test "protocol: msg_set_locale contains locale" {
+    let s: str = msg_set_locale("en", "US")
+    assert s.contains("set_locale")
+    assert s.contains("en")
+    assert s.contains("US")
+}
+
+test "protocol: msg_chart_create_session contains session id" {
+    let s: str = msg_chart_create_session("cs_abc")
+    assert s.contains("chart_create_session")
+    assert s.contains("cs_abc")
+}
+
+test "protocol: msg_switch_timezone contains timezone" {
+    let s: str = msg_switch_timezone("cs_1", "Etc/UTC")
+    assert s.contains("switch_timezone")
+    assert s.contains("Etc/UTC")
+}
+
+test "protocol: msg_resolve_symbol contains symbol" {
+    let s: str = msg_resolve_symbol("cs_1", "main", "BINANCE:BTCUSDT", "regular", "default")
+    assert s.contains("resolve_symbol")
+    assert s.contains("BINANCE:BTCUSDT")
+}
+
+test "protocol: msg_create_series contains parameters" {
+    let s: str = msg_create_series("cs_1", "ser_1", "s_1", "chart", "15", 50)
+    assert s.contains("create_series")
+    assert s.contains("ser_1")
+    assert s.contains("s_1")
+    assert s.contains("chart")
+    assert s.contains("15")
+    assert s.contains("50")
+}
+
+test "protocol: msg_modify_series and msg_request_more_data" {
+    let a: str = msg_modify_series("cs_1", "ser_1", "s_1", "chart", "15")
+    assert a.contains("modify_series")
+    assert a.contains("ser_1")
+    let b: str = msg_request_more_data("cs_1", "ser_1", 20)
+    assert b.contains("request_more_data")
+    assert b.contains("ser_1")
+    assert b.contains("20")
+}
+
+test "tv: quote message builders" {
+    let a: str = msg_quote_create_session("qs_1")
+    assert a.contains("quote_create_session")
+    assert a.contains("qs_1")
+    let b: str = msg_quote_set_fields("qs_1")
+    assert b.contains("quote_set_fields")
+    assert b.contains("qs_1")
+    let c: str = msg_quote_add_symbols("qs_1", ["BINANCE:BTCUSDT"])
+    assert c.contains("quote_add_symbols")
+    assert c.contains("BINANCE:BTCUSDT")
+    let d: str = msg_quote_remove_symbols("qs_1", ["BINANCE:ETHUSDT"])
+    assert d.contains("quote_remove_symbols")
+    assert d.contains("BINANCE:ETHUSDT")
+}
+
+test "protocol: parse_packet hello" {
+    match parse_packet("{\"m\":\"hello\",\"p\":[{\"session_id\":\"sess123\"}]}") {
+        .Hello { session_id } => assert session_id ==  "sess123",
+        _ => assert false,
+    }
+}
+
+test "protocol: parse_packet symbol_resolved" {
+    match parse_packet("{\"m\":\"symbol_resolved\",\"p\":[{\"symbol\":\"BINANCE:BTCUSDT\",\"description\":\"Bitcoin\",\"exchange\":\"BINANCE\",\"pricescale\":100}]}") {
+        .SymbolResolved { symbol, pricescale } => {
+            assert symbol ==  "BINANCE:BTCUSDT"
+            assert pricescale ==  100.0
+        }
+        _ => assert false,
+    }
+}
+
+test "protocol: parse_packet timescale_update with bars" {
+    match parse_packet("{\"m\":\"timescale_update\",\"p\":[{\"s\":[{\"v\":[1700000000,1.0,2.0,0.5,1.5,10]}]}]}") {
+        .TimescaleUpdate { bars } => {
+            assert bars.len() == 1
+            assert bars[0].open_time_ms == 1700000000000
+            assert bars[0].open == 1.0
+            assert bars[0].high == 2.0
+            assert bars[0].low == 0.5
+            assert bars[0].close == 1.5
+            assert bars[0].volume == 10.0
+        }
+        _ => assert false,
+    }
+}
+
+test "protocol: parse_packet data_update" {
+    match parse_packet("{\"m\":\"du\",\"p\":[\"ser_1\",{\"s\":[{\"v\":[1700000000,1.0,2.0,0.5,1.5,10]}]}]}") {
+        .DataUpdate { bars } => {
+            assert bars.len() == 1
+            assert bars[0].open_time_ms == 1700000000000
+        }
+        _ => assert false,
+    }
+}
+
+test "protocol: parse_packet quote_data" {
+    match parse_packet("{\"m\":\"qsd\",\"p\":[\"qs_1\",{\"n\":\"BINANCE:BTCUSDT\",\"v\":{\"lp\":50000.0,\"bid\":49999.0,\"ask\":50001.0}}]}") {
+        .QuoteData { quote } => {
+            assert quote.symbol ==  "BINANCE:BTCUSDT"
+            assert quote.last ==  50000.0
+            assert quote.bid ==  49999.0
+            assert quote.ask ==  50001.0
+        }
+        _ => assert false,
+    }
+}
+
+test "protocol: parse_packet protocol error" {
+    match parse_packet("{\"m\":\"protocol_error\",\"p\":[\"cs_1\",\"bad symbol\"]}") {
+        .ProtocolError { method, detail } => {
+            assert method == "protocol_error"
+            assert detail == "bad symbol"
+        }
+        _ => assert false,
+    }
+}
+
+test "protocol: parse_packet error method" {
+    match parse_packet("{\"m\":\"error\",\"p\":[\"cs_1\",\"server error\"]}") {
+        .ProtocolError { detail } => assert detail ==  "server error",
+        _ => assert false,
+    }
+}
+
+test "protocol: parse_packet unknown method is Other" {
+    match parse_packet("{\"m\":\"some_unknown\",\"p\":[]}") {
+        .Other { method } => assert method ==  "some_unknown",
+        _ => assert false,
+    }
+}
+
+test "protocol: parse_packet garbage is Other" {
+    match parse_packet("not json") {
+        .Other { .. } => (),
+        _ => assert false,
+    }
+}
+
+test "auth: auth constants" {
+    assert TV_FREE_WS_URL ==  "wss://data.tradingview.com/socket.io/websocket?from=chart%2F&type=chart"
+    assert TV_PRO_WS_URL ==  "wss://prodata.tradingview.com/socket.io/websocket?from=chart%2F&type=chart"
+    assert TV_ORIGIN ==  "https://www.tradingview.com"
+    assert !TV_USER_AGENT.is_empty()
+    assert TV_USER_AGENT.contains("Mozilla/5.0")
+}
+
+test "auth: build_cookie_header" {
+    let c: market_core.TvCredentials = market_core.TvCredentials {
+        sessionid: "abc",
+        sessionid_sign: "sig",
+        auth_token: "",
+    }
+    assert build_cookie_header(c) ==  "sessionid=abc; sessionid_sign=sig"
+    let c2: market_core.TvCredentials = market_core.TvCredentials {
+        sessionid: "",
+        sessionid_sign: "",
+        auth_token: "",
+    }
+    assert build_cookie_header(c2) ==  ""
+}
+
+test "auth: is_challenge_html" {
+    assert is_challenge_html(403u16, "")
+    assert is_challenge_html(503u16, "")
+    assert is_challenge_html(200u16, "<html>Just a moment...</html>")
+    assert is_challenge_html(200u16, "cf-browser-verification")
+    assert is_challenge_html(200u16, "challenges.cloudflare.com")
+    assert is_challenge_html(200u16, "turnstile")
+    assert !is_challenge_html(200u16, "<html>chart</html>")
+}
+
+test "auth: extract_auth_from_html" {
+    match extract_auth_from_html("<script>{\"auth_token\":\"tok1\",\"username\":\"bob\",\"pro_plan\":\"pro\",\"is_pro\":true}</script>") {
+        .Some((token, username, plan, is_pro)) => {
+            assert token ==  "tok1"
+            assert username ==  "bob"
+            assert plan ==  "pro"
+            assert is_pro
+        }
+        .None => assert false,
+    }
+    match extract_auth_from_html("<html>nothing here</html>") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+}
+
+test "framing: url_encode" {
+    assert url_encode("BTCUSDT") ==  "BTCUSDT"
+    assert url_encode("bit coin") ==  "bit%20coin"
+    assert url_encode("a&b=c") ==  "a%26b%3Dc"
+    assert url_encode("") ==  ""
+}
+
+test "search: strip_html_tags" {
+    assert strip_html_tags("<b>Bitcoin</b>") ==  "Bitcoin"
+    assert strip_html_tags("plain") ==  "plain"
+    assert strip_html_tags("<p>hello</p> world") ==  "hello world"
+}
+
+test "search: parse_search_json valid" {
+    let items: Vec<market_core.Listing> = parse_search_json("[{\"symbol\":\"BINANCE:BTCUSDT\",\"exchange\":\"BINANCE\",\"description\":\"Bitcoin\",\"type\":\"crypto\",\"currency_code\":\"USD\"}]")
+    assert items.len() ==  1
+    assert items[0].symbol ==  "BINANCE:BTCUSDT"
+    assert items[0].exchange ==  "BINANCE"
+    assert items[0].kind ==  "crypto"
+}
+
+test "search: parse_search_json empty and invalid" {
+    assert parse_search_json("[]").len() ==  0
+    assert parse_search_json("not json").len() ==  0
+    assert parse_search_json("{\"error\":1}").len() ==  0
+}

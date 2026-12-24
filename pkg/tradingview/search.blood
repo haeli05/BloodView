@@ -1,0 +1,138 @@
+namespace tradingview
+
+priv fn is_unreserved(b: u64) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 46 || b == 126
+}
+
+pub fn url_encode(s: str) -> str {
+    let hex: [str] = ["0123456789ABCDEF"]
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u64 = s.byte(i).to_u64()
+        if is_unreserved(b) {
+            out.push(s[i..i + 1])
+        } else {
+            out.push("%")
+            out.push(hex[0][(b / 16)..(b / 16) + 1])
+            out.push(hex[0][(b % 16)..(b % 16) + 1])
+        }
+    }
+    out
+}
+
+pub fn strip_html_tags(s: str) -> str {
+    let out: str = ""
+    let in_tag: bool = false
+    for i in 0..s.len() {
+        let c: u64 = s.byte(i).to_u64()
+        if in_tag {
+            if c == 62 {
+                in_tag = false
+            }
+        } else if c == 60 {
+            in_tag = true
+        } else {
+            out.push(s[i..i + 1])
+        }
+    }
+    out
+}
+
+pub fn parse_search_json(body: str) -> Vec<market_core.Listing> {
+    let items: Vec<market_core.Listing> = []
+    let value: std.json.Value = try {
+        std.json.decode<std.json.Value>(body)?
+    } catch {
+        e => return items,
+    }
+    if !value.is_array() {
+        return items
+    }
+    for i in 0..value.len() {
+        match value.at_view(i) {
+            .Some(elem) => {
+                if elem.is_object() {
+                    match elem.get_view("symbol") {
+                        .Some(sym) => {
+                            match sym.as_str() {
+                                .Some(sym_s) => {
+                                    if !sym_s.is_empty() {
+                                        let exchange: str = match elem.get_view("exchange") {
+                                            .Some(x) => match x.as_str() {
+                                                .Some(v) => v.clone(),
+                                                .None => "",
+                                            },
+                                            .None => "",
+                                        }
+                                        let description: str = match elem.get_view("description") {
+                                            .Some(x) => match x.as_str() {
+                                                .Some(v) => strip_html_tags(v),
+                                                .None => "",
+                                            },
+                                            .None => "",
+                                        }
+                                        let kind: str = match elem.get_view("type") {
+                                            .Some(x) => match x.as_str() {
+                                                .Some(v) => v.clone(),
+                                                .None => "",
+                                            },
+                                            .None => "",
+                                        }
+                                        let currency: str = match elem.get_view("currency_code") {
+                                            .Some(x) => match x.as_str() {
+                                                .Some(v) => v.clone(),
+                                                .None => "",
+                                            },
+                                            .None => "",
+                                        }
+                                        items.push(market_core.Listing {
+                                            symbol: sym_s.clone(),
+                                            exchange: exchange,
+                                            description: description,
+                                            kind: kind,
+                                            currency: currency,
+                                            source: market_core.DataSource.TradingView,
+                                        })
+                                    }
+                                }
+                                .None => (),
+                            }
+                        }
+                        .None => (),
+                    }
+                }
+            }
+            .None => (),
+        }
+    }
+    items
+}
+
+pub fn search_symbols(query: str, exchange: str) -> Vec<market_core.Listing> needs { http.Client } fails { market_core.ProviderError } {
+    let url: str = "https://symbol-search.tradingview.com/symbol_search/v3/?text="
+    url.push(url_encode(query))
+    url.push("&hl=0&exchange=")
+    url.push(url_encode(exchange))
+    url.push("&lang=en&domain=production")
+    let req: http.ClientRequest = try {
+        http.ClientRequest.get(url)
+            .with_header("Origin", TV_ORIGIN)?
+            .with_header("User-Agent", TV_USER_AGENT)?
+    } catch {
+        e => fail .Network { detail: "invalid HTTP header" },
+    }
+    let resp: http.ClientResponse = try {
+        http.Client.execute(req)?
+    } catch {
+        e => fail .Network { detail: "symbol search request failed" },
+    }
+    if !resp.is_ok() {
+        fail .Network { detail: "symbol search failed" }
+    }
+    let body: str = try {
+        resp.text()?
+    } catch {
+        e => fail .Network { detail: "symbol search response decode failed" },
+    }
+    parse_search_json(body)
+}

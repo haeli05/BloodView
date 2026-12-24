@@ -1,0 +1,192 @@
+namespace tradingview
+
+pub const TV_FREE_WS_URL: str = "wss://data.tradingview.com/socket.io/websocket?from=chart%2F&type=chart"
+pub const TV_PRO_WS_URL: str = "wss://prodata.tradingview.com/socket.io/websocket?from=chart%2F&type=chart"
+pub const TV_ORIGIN: str = "https://www.tradingview.com"
+pub const TV_USER_AGENT: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+pub struct TvAuthSession { pub auth_token: str, pub username: str, pub plan: str, pub is_pro: bool, pub ws_url: str, pub cookie_header: str }
+
+pub fn build_cookie_header(creds: market_core.TvCredentials) -> str {
+    let out: str = ""
+    if !creds.sessionid.is_empty() {
+        out.push("sessionid=")
+        out.push(creds.sessionid)
+    }
+    if !creds.sessionid_sign.is_empty() {
+        if !out.is_empty() {
+            out.push("; ")
+        }
+        out.push("sessionid_sign=")
+        out.push(creds.sessionid_sign)
+    }
+    out
+}
+
+pub fn is_challenge_html(status: u16, body: str) -> bool {
+    if status == 403 || status == 503 {
+        return true
+    }
+    body.contains("cf-browser-verification") || body.contains("Just a moment") || body.contains("challenges.cloudflare.com") || body.contains("turnstile")
+}
+
+priv fn find_substr(body: str, needle: str) -> Option<u64> {
+    let i: u64 = 0
+    while i + needle.len() <= body.len() {
+        if body[i..i + needle.len()] == needle {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn find_json_string(body: str, key: str) -> Option<str> {
+    let needle: str = "\"${key}\""
+    let pos: u64 = match find_substr(body, needle) {
+        .Some(p) => p,
+        .None => return .None,
+    }
+    let after_key: u64 = pos + needle.len()
+    let idx: u64 = after_key
+    while idx < body.len() && (body.byte(idx) == 32 || body.byte(idx) == 9 || body.byte(idx) == 10 || body.byte(idx) == 13) {
+        idx += 1
+    }
+    if idx >= body.len() || body.byte(idx) != 58 {
+        return .None
+    }
+    idx += 1
+    while idx < body.len() && (body.byte(idx) == 32 || body.byte(idx) == 9 || body.byte(idx) == 10 || body.byte(idx) == 13) {
+        idx += 1
+    }
+    if idx >= body.len() || body.byte(idx) != 34 {
+        return .None
+    }
+    idx += 1
+    let start: u64 = idx
+    while idx < body.len() && body.byte(idx) != 34 {
+        idx += 1
+    }
+    if idx >= body.len() {
+        return .None
+    }
+    .Some(body[start..idx].clone())
+}
+
+priv fn find_json_bool(body: str, key: str) -> Option<bool> {
+    let needle: str = "\"${key}\""
+    let pos: u64 = match find_substr(body, needle) {
+        .Some(p) => p,
+        .None => return .None,
+    }
+    let idx: u64 = pos + needle.len()
+    while idx < body.len() && (body.byte(idx) == 32 || body.byte(idx) == 9 || body.byte(idx) == 10 || body.byte(idx) == 13) {
+        idx += 1
+    }
+    if idx >= body.len() || body.byte(idx) != 58 {
+        return .None
+    }
+    idx += 1
+    while idx < body.len() && (body.byte(idx) == 32 || body.byte(idx) == 9 || body.byte(idx) == 10 || body.byte(idx) == 13) {
+        idx += 1
+    }
+    if idx + 4 > body.len() {
+        return .None
+    }
+    if body[idx..idx + 4] == "true" {
+        .Some(true)
+    } else if idx + 5 <= body.len() && body[idx..idx + 5] == "false" {
+        .Some(false)
+    } else {
+        .None
+    }
+}
+
+pub fn extract_auth_from_html(body: str) -> Option<(str, str, str, bool)> {
+    let token: str = match find_json_string(body, "auth_token") {
+        .Some(t) => t,
+        .None => return .None,
+    }
+    if token.is_empty() {
+        return .None
+    }
+    let username: str = match find_json_string(body, "username") {
+        .Some(u) => u,
+        .None => "",
+    }
+    let plan: str = match find_json_string(body, "pro_plan") {
+        .Some(p) => p,
+        .None => "",
+    }
+    let flag: bool = match find_json_bool(body, "is_pro") {
+        .Some(b) => b,
+        .None => false,
+    }
+    let is_pro: bool = if flag {
+        true
+    } else if plan.is_empty() || plan == "free" || plan == "Free" || plan == "FREE" {
+        false
+    } else {
+        true
+    }
+    .Some((token, username, plan, is_pro))
+}
+
+pub fn resolve_auth(creds: market_core.TvCredentials) -> TvAuthSession needs { http.Client } fails { market_core.ProviderError } {
+    if !creds.auth_token.is_empty() && creds.auth_token != "unauthorized_user_token" {
+        return TvAuthSession {
+            auth_token: creds.auth_token.clone(),
+            username: "",
+            plan: "",
+            is_pro: true,
+            ws_url: TV_PRO_WS_URL.clone(),
+            cookie_header: build_cookie_header(creds),
+        }
+    }
+    if creds.sessionid.is_empty() {
+        return TvAuthSession {
+            auth_token: "unauthorized_user_token",
+            username: "",
+            plan: "",
+            is_pro: false,
+            ws_url: TV_FREE_WS_URL.clone(),
+            cookie_header: "",
+        }
+    }
+    let cookie: str = build_cookie_header(creds)
+    let req: http.ClientRequest = try {
+        http.ClientRequest.get("https://www.tradingview.com/chart/")
+            .with_header("Cookie", cookie)?
+            .with_header("Origin", TV_ORIGIN)?
+            .with_header("User-Agent", TV_USER_AGENT)?
+    } catch {
+        e => fail .Network { detail: "invalid HTTP header" },
+    }
+    let resp: http.ClientResponse = try {
+        http.Client.execute(req)?
+    } catch {
+        e => fail .Network { detail: "auth request failed" },
+    }
+    let status: u16 = resp.status
+    let body: str = try {
+        resp.text()?
+    } catch {
+        e => fail .Network { detail: "auth response decode failed" },
+    }
+    if is_challenge_html(status, body) {
+        fail .ChallengeBlocked { detail: "TradingView challenge page" }
+    }
+    match extract_auth_from_html(body) {
+        .Some((token, username, plan, is_pro)) => {
+            TvAuthSession {
+                auth_token: token,
+                username: username,
+                plan: plan,
+                is_pro: is_pro,
+                ws_url: if is_pro { TV_PRO_WS_URL.clone() } else { TV_FREE_WS_URL.clone() },
+                cookie_header: cookie.clone(),
+            }
+        }
+        .None => fail .Auth { detail: "auth token not found" },
+    }
+}

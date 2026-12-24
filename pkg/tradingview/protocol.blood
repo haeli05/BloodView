@@ -1,0 +1,515 @@
+namespace tradingview
+
+pub enum TvPacket {
+    Hello { session_id: str },
+    SymbolResolved { symbol: str, description: str, exchange: str, pricescale: f64 },
+    TimescaleUpdate { bars: Vec<market_core.Kline> },
+    DataUpdate { bars: Vec<market_core.Kline> },
+    QuoteData { quote: market_core.Quote },
+    SeriesCompleted,
+    ProtocolError { method: str, detail: str },
+    Other { method: str },
+}
+
+priv fn j_get_str(v: std.json.Value, key: str) -> Option<str> {
+    match v.get_view(key) {
+        .Some(x) => match x.as_str() {
+            .Some(s) => .Some(s.clone()),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn j_num_f64(v: std.json.Value) -> Option<f64> {
+    match v.as_f64() {
+        .Some(n) => .Some(n),
+        .None => match v.as_i64() {
+            .Some(n) => .Some(n.to_f64()),
+            .None => match v.as_u64() {
+                .Some(n) => .Some(n.to_f64()),
+                .None => .None,
+            },
+        },
+    }
+}
+
+priv fn j_get_f64(v: std.json.Value, key: str) -> Option<f64> {
+    match v.get_view(key) {
+        .Some(x) => j_num_f64(x),
+        .None => .None,
+    }
+}
+
+priv fn j_field_f64(v: std.json.Value, key: str) -> f64 {
+    match j_get_f64(v, key) {
+        .Some(n) => n,
+        .None => 0.0,
+    }
+}
+
+priv fn j_field_str(v: std.json.Value, key: str) -> str {
+    match j_get_str(v, key) {
+        .Some(s) => s,
+        .None => "",
+    }
+}
+
+priv fn parse_bar(v: std.json.Value, closed: bool) -> Option<market_core.Kline> {
+    let arr: std.json.Value = match v.get_view("v") {
+        .Some(x) => x.to_owned(),
+        .None => return .None,
+    }
+    if !arr.is_array() {
+        return .None
+    }
+    if arr.len() < 6 {
+        return .None
+    }
+    let ts: f64 = match arr.at_view(0) {
+        .Some(x) => match j_num_f64(x) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let open: f64 = match arr.at_view(1) {
+        .Some(x) => match j_num_f64(x) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let high: f64 = match arr.at_view(2) {
+        .Some(x) => match j_num_f64(x) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let low: f64 = match arr.at_view(3) {
+        .Some(x) => match j_num_f64(x) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let close: f64 = match arr.at_view(4) {
+        .Some(x) => match j_num_f64(x) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let volume: f64 = match arr.at_view(5) {
+        .Some(x) => match j_num_f64(x) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let bar: market_core.Kline = market_core.Kline {
+        open_time_ms: (ts * 1000.0).to_i64(),
+        open: open,
+        high: high,
+        low: low,
+        close: close,
+        volume: volume,
+        closed: closed,
+    }
+    if market_core.Kline.is_valid(bar) {
+        .Some(bar)
+    } else {
+        .None
+    }
+}
+
+priv fn extract_bars_from_object(v: std.json.Value, closed: bool) -> Vec<market_core.Kline> {
+    let bars: Vec<market_core.Kline> = []
+    match v.get_view("s") {
+        .Some(s) => {
+            if s.is_array() {
+                for i in 0..s.len() {
+                    match s.at_view(i) {
+                        .Some(item) => match parse_bar(item, closed) {
+                            .Some(bar) => bars.push(bar),
+                            .None => (),
+                        },
+                        .None => (),
+                    }
+                }
+            }
+        }
+        .None => (),
+    }
+    let suffixes: [str] = ["sds_1", "sds_2", "sds_3", "sds_4", "sds_5", "sds_6", "sds_7", "sds_8"]
+    for suf in suffixes {
+        match v.get_view(suf) {
+            .Some(child) => {
+                if child.is_object() {
+                    let sub: Vec<market_core.Kline> = extract_bars_from_object(child, closed)
+                    for bar in sub {
+                        bars.push(bar)
+                    }
+                }
+            }
+            .None => (),
+        }
+    }
+    bars
+}
+
+priv fn extract_bars_from_params(v: std.json.Value, closed: bool) -> Vec<market_core.Kline> {
+    let bars: Vec<market_core.Kline> = []
+    match v.get_view("p") {
+        .Some(p) => {
+            if p.is_array() {
+                for i in 0..p.len() {
+                    match p.at_view(i) {
+                        .Some(elem) => {
+                            if elem.is_object() {
+                                let sub: Vec<market_core.Kline> = extract_bars_from_object(elem, closed)
+                                for bar in sub {
+                                    bars.push(bar)
+                                }
+                            }
+                        }
+                        .None => (),
+                    }
+                }
+            }
+        }
+        .None => (),
+    }
+    bars
+}
+
+pub fn random_session_id(prefix: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes: Vec<u8> = std.sys.Random.bytes(12)?
+    let chars: [str] = ["0123456789abcdefghijklmnopqrstuvwxyz"]
+    let out: str = "${prefix}_"
+    for i in 0..12 {
+        let idx: u64 = bytes[i].to_u64() % 36
+        out.push(chars[0][idx..idx + 1])
+    }
+    out
+}
+
+pub fn msg_set_auth_token(token: str) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("set_auth_token"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(token))
+    out.push("]}")
+    out
+}
+
+pub fn msg_set_locale(lang: str, country: str) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("set_locale"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(lang))
+    out.push(",")
+    out.push(std.json.encode(country))
+    out.push("]}")
+    out
+}
+
+pub fn msg_chart_create_session(cs: str) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("chart_create_session"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(cs))
+    out.push("]}")
+    out
+}
+
+pub fn msg_switch_timezone(cs: str, tz: str) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("switch_timezone"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(cs))
+    out.push(",")
+    out.push(std.json.encode(tz))
+    out.push("]}")
+    out
+}
+
+pub fn msg_resolve_symbol(cs: str, sym_id: str, tv_symbol: str, session_mode: str, adjustment: str) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("resolve_symbol"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(cs))
+    out.push(",")
+    out.push(std.json.encode(sym_id))
+    out.push(",")
+    out.push(std.json.encode(tv_symbol))
+    out.push(",")
+    out.push(std.json.encode(session_mode))
+    out.push(",")
+    out.push(std.json.encode(adjustment))
+    out.push("]}")
+    out
+}
+
+pub fn msg_create_series(cs: str, series_id: str, s_id: str, sym_id: str, tv_res: str, bars: u64) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("create_series"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(cs))
+    out.push(",")
+    out.push(std.json.encode(series_id))
+    out.push(",")
+    out.push(std.json.encode(s_id))
+    out.push(",")
+    out.push(std.json.encode(sym_id))
+    out.push(",")
+    out.push(std.json.encode(tv_res))
+    out.push(",")
+    std.text.push_u64(mut out, bars)
+    out.push("]}")
+    out
+}
+
+pub fn msg_modify_series(cs: str, series_id: str, s_id: str, sym_id: str, tv_res: str) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("modify_series"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(cs))
+    out.push(",")
+    out.push(std.json.encode(series_id))
+    out.push(",")
+    out.push(std.json.encode(s_id))
+    out.push(",")
+    out.push(std.json.encode(sym_id))
+    out.push(",")
+    out.push(std.json.encode(tv_res))
+    out.push("]}")
+    out
+}
+
+pub fn msg_request_more_data(cs: str, series_id: str, extra_bars: u64) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("request_more_data"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(cs))
+    out.push(",")
+    out.push(std.json.encode(series_id))
+    out.push(",")
+    std.text.push_u64(mut out, extra_bars)
+    out.push("]}")
+    out
+}
+
+pub fn msg_quote_create_session(qs: str) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("quote_create_session"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(qs))
+    out.push("]}")
+    out
+}
+
+pub fn msg_quote_set_fields(qs: str) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("quote_set_fields"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(qs))
+    let fields: [str] = ["lp", "ch", "chp", "volume", "bid", "ask", "short_name", "description", "exchange", "type", "currency_code", "pro_name", "original_name", "update_mode"]
+    for f in fields {
+        out.push(",")
+        out.push(std.json.encode(f))
+    }
+    out.push("]}")
+    out
+}
+
+pub fn msg_quote_add_symbols(qs: str, symbols: [str]) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("quote_add_symbols"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(qs))
+    for sym in symbols {
+        out.push(",")
+        out.push(std.json.encode(sym))
+    }
+    out.push("]}")
+    out
+}
+
+pub fn msg_quote_remove_symbols(qs: str, symbols: [str]) -> str {
+    let out: str = "{\"m\":"
+    out.push(std.json.encode("quote_remove_symbols"))
+    out.push(",\"p\":[")
+    out.push(std.json.encode(qs))
+    for sym in symbols {
+        out.push(",")
+        out.push(std.json.encode(sym))
+    }
+    out.push("]}")
+    out
+}
+
+pub fn parse_packet(json_text: str) -> TvPacket {
+    if json_text.starts_with("~h~") {
+        return TvPacket.Other { method: "heartbeat" }
+    }
+    let i: u64 = 0
+    while i < json_text.len() {
+        let d: u64 = json_text.byte(i).to_u64()
+        if d >= 48 && d <= 57 {
+            i += 1
+        } else {
+            break
+        }
+    }
+    let body: str = if i > 0 && i < json_text.len() && json_text.byte(i) == 126 {
+        json_text[i + 1..json_text.len()].clone()
+    } else {
+        json_text.clone()
+    }
+    let value: std.json.Value = try {
+        std.json.decode<std.json.Value>(body)?
+    } catch {
+        std.json.Bad { .. } => return TvPacket.Other { method: "unknown" }
+    }
+    let method: str = match j_get_str(value, "m") {
+        .Some(m) => m,
+        .None => return TvPacket.Other { method: "unknown" },
+    }
+    if method == "hello" {
+        match value.get_view("p") {
+            .Some(p) => {
+                if p.is_array() {
+                    for idx in 0..p.len() {
+                        match p.at_view(idx) {
+                            .Some(elem) => {
+                                if elem.is_object() {
+                                    match j_get_str(elem, "session_id") {
+                                        .Some(sid) => return TvPacket.Hello { session_id: sid },
+                                        .None => (),
+                                    }
+                                }
+                            }
+                            .None => (),
+                        }
+                    }
+                }
+            }
+            .None => (),
+        }
+        return TvPacket.Other { method: "hello" }
+    }
+    if method == "symbol_resolved" {
+        match value.get_view("p") {
+            .Some(p) => {
+                if p.is_array() {
+                    for idx in 0..p.len() {
+                        match p.at_view(idx) {
+                            .Some(elem) => {
+                                if elem.is_object() && j_get_f64(elem, "pricescale").is_some() {
+                                    return TvPacket.SymbolResolved {
+                                        symbol: j_field_str(elem, "symbol"),
+                                        description: j_field_str(elem, "description"),
+                                        exchange: j_field_str(elem, "exchange"),
+                                        pricescale: j_field_f64(elem, "pricescale"),
+                                    }
+                                }
+                            }
+                            .None => (),
+                        }
+                    }
+                }
+            }
+            .None => (),
+        }
+        return TvPacket.Other { method: method.clone() }
+    }
+    if method == "timescale_update" {
+        return TvPacket.TimescaleUpdate { bars: extract_bars_from_params(value, true) }
+    }
+    if method == "du" {
+        return TvPacket.DataUpdate { bars: extract_bars_from_params(value, false) }
+    }
+    if method == "qsd" {
+        let obj: std.json.Value = match value.get_view("p") {
+            .Some(p) => {
+                if p.is_array() && p.len() >= 2 {
+                    match p.at_view(1) {
+                        .Some(first) => {
+                            if first.is_object() {
+                                first.to_owned()
+                            } else if p.len() >= 3 {
+                                match p.at_view(2) {
+                                    .Some(second) => {
+                                        if second.is_object() {
+                                            second.to_owned()
+                                        } else {
+                                            return TvPacket.Other { method: method.clone() }
+                                        }
+                                    }
+                                    .None => return TvPacket.Other { method: method.clone() },
+                                }
+                            } else {
+                                return TvPacket.Other { method: method.clone() }
+                            }
+                        }
+                        .None => return TvPacket.Other { method: method.clone() },
+                    }
+                } else {
+                    return TvPacket.Other { method: method.clone() }
+                }
+            }
+            .None => return TvPacket.Other { method: method.clone() },
+        }
+        let sym: str = j_field_str(obj, "n")
+        match obj.get_view("v") {
+            .Some(vobj) => {
+                if vobj.is_object() {
+                    let q: market_core.Quote = market_core.Quote {
+                        symbol: sym.clone(),
+                        last: j_field_f64(vobj, "lp"),
+                        bid: j_field_f64(vobj, "bid"),
+                        ask: j_field_f64(vobj, "ask"),
+                        change: j_field_f64(vobj, "ch"),
+                        change_pct: j_field_f64(vobj, "chp"),
+                        volume: j_field_f64(vobj, "volume"),
+                        exchange: j_field_str(vobj, "exchange"),
+                        description: j_field_str(vobj, "description"),
+                        currency: j_field_str(vobj, "currency_code"),
+                        update_mode: j_field_str(vobj, "update_mode"),
+                        timestamp_ms: 0,
+                    }
+                    return TvPacket.QuoteData { quote: q }
+                }
+            }
+            .None => (),
+        }
+        return TvPacket.Other { method: method.clone() }
+    }
+    if method == "series_completed" {
+        return TvPacket.SeriesCompleted
+    }
+    if method == "symbol_error" || method == "series_error" || method == "critical_error" || method == "protocol_error" || method == "error" {
+        let detail: str = match value.get_view("p") {
+            .Some(p) => {
+                if p.is_array() && p.len() >= 2 {
+                    match p.at_view(1) {
+                        .Some(d) => {
+                            match d.as_str() {
+                                .Some(s) => s.clone(),
+                                .None => j_field_str(d, "msg"),
+                            }
+                        }
+                        .None => "",
+                    }
+                } else {
+                    ""
+                }
+            }
+            .None => "",
+        }
+        return TvPacket.ProtocolError { method: method.clone(), detail: detail }
+    }
+    TvPacket.Other { method: method.clone() }
+}
