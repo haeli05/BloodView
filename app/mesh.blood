@@ -1,0 +1,649 @@
+namespace bloodview
+
+// GPU triangle-mesh renderer for chart panes.
+//
+// The mesh is emitted as ui.engine.TriInst triangles and submitted once per
+// frame via View.tris. Candles, indicators, drawings, gridlines and the
+// crosshair are all baked into this single mesh; no ui.canvas is used for
+// price data.
+
+pub struct ChartMesh { pub tris: Vec<ui.engine.TriInst> }
+
+pub fn ChartMesh.new() -> ChartMesh {
+    ChartMesh { tris: [] }
+}
+
+pub fn ChartMesh.add_tri(mut m: ChartMesh, x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, color: ui.Color) {
+    m.tris.push(ui.engine.tri_inst(
+        x0, y0, x1, y1, x2, y2,
+        color, color, color, 1.0, ui.engine.NO_CLIP, 0u32,
+    ))
+}
+
+pub fn ChartMesh.add_rect(mut m: ChartMesh, x: f32, y: f32, w: f32, h: f32, color: ui.Color) {
+    if w <= 0.0 || h <= 0.0 { return }
+    m.add_tri( x, y, x + w, y, x + w, y + h, color)
+    m.add_tri( x, y, x + w, y + h, x, y + h, color)
+}
+
+pub fn ChartMesh.add_line(mut m: ChartMesh, x0: f32, y0: f32, x1: f32, y1: f32, color: ui.Color, thickness: f32) {
+    let dx: f32 = x1 - x0
+    let dy: f32 = y1 - y0
+    let len: f32 = (dx * dx + dy * dy).sqrt()
+    if len < 0.001 { return }
+    let half: f32 = thickness * 0.5
+    let nx: f32 = -dy / len * half
+    let ny: f32 = dx / len * half
+    m.add_tri( x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, color)
+    m.add_tri( x0 + nx, y0 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, color)
+}
+
+pub fn ChartMesh.add_dashed_h_line(mut m: ChartMesh, y: f32, x0: f32, x1: f32, color: ui.Color, thickness: f32) {
+    if x1 <= x0 { return }
+    let pos: f32 = x0
+    while pos < x1 {
+        let end: f32 = if pos + 10.0 > x1 { x1 } else { pos + 10.0 }
+        m.add_line( pos, y, end, y, color, thickness)
+        pos += 16.0
+    }
+}
+
+pub fn ChartMesh.add_dashed_v_line(mut m: ChartMesh, x: f32, y0: f32, y1: f32, color: ui.Color, thickness: f32) {
+    if y1 <= y0 { return }
+    let pos: f32 = y0
+    while pos < y1 {
+        let end: f32 = if pos + 10.0 > y1 { y1 } else { pos + 10.0 }
+        m.add_line( x, pos, x, end, color, thickness)
+        pos += 16.0
+    }
+}
+
+fn u8_from_f32(x: f32) -> u8 {
+    let c: f32 = if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+    (c * 255.0).round().to_u32().to_u8()
+}
+
+pub fn rgba_u32(c: ui.Color) -> u32 {
+    let r: u32 = u8_from_f32(c.r).to_u32()
+    let g: u32 = u8_from_f32(c.g).to_u32()
+    let b: u32 = u8_from_f32(c.b).to_u32()
+    let a: u32 = u8_from_f32(c.a).to_u32()
+    (r << 24) | (g << 16) | (b << 8) | a
+}
+
+fn color_from_rgba_u32(v: u32) -> ui.Color {
+    ui.Color {
+        r: ((v >> 24) & 255u32).to_f32() / 255.0,
+        g: ((v >> 16) & 255u32).to_f32() / 255.0,
+        b: ((v >> 8) & 255u32).to_f32() / 255.0,
+        a: (v & 255u32).to_f32() / 255.0,
+    }
+}
+
+fn price_to_y(vp: chart_core.Viewport, price: f64, plot_h: f32) -> f32 {
+    if !market_core.is_finite_f64(price) { return plot_h }
+    if vp.log_scale && price <= 0.0 { return plot_h }
+    if vp.price_max <= vp.price_min { return plot_h }
+    let y: f32 = (plot_h.to_f64() * (1.0 - (price - vp.price_min) / (vp.price_max - vp.price_min))).to_f32()
+    if y < 0.0 { 0.0 } else if y > plot_h { plot_h } else { y }
+}
+
+fn bar_to_x(vp: chart_core.Viewport, idx: u64, bar_count: u64, plot_w: f32) -> f32 {
+    chart_core.Viewport.bar_to_x(vp, idx, bar_count, plot_w)
+}
+
+fn sub_y(value: f64, lo: f64, hi: f64, y0: f32, h: f32) -> f32 {
+    if hi <= lo { return y0 + h * 0.5 }
+    let y: f32 = y0 + h * (1.0 - ((value - lo) / (hi - lo)).to_f32())
+    if y < y0 { y0 } else if y > y0 + h { y0 + h } else { y }
+}
+
+fn find_bar_index(bars: [market_core.Kline], t_ms: i64) -> Option<u64> {
+    let i: u64 = 0
+    while i < bars.len() {
+        if bars[i].open_time_ms == t_ms { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+fn draw_polyline(mut m: ChartMesh, bars: [market_core.Kline], values: [Option<f64>], vp: chart_core.Viewport, plot_w: f32, plot_h: f32, color: ui.Color) {
+    let n: u64 = if bars.len() < values.len() { bars.len() } else { values.len() }
+    let prev_x: f32 = 0.0
+    let prev_y: f32 = 0.0
+    let have_prev: bool = false
+    let i: u64 = 0
+    while i < n {
+        match values[i] {
+            .None => { have_prev = false }
+            .Some(v) => {
+                if market_core.is_finite_f64(v) {
+                    let x: f32 = bar_to_x(vp, i, bars.len(), plot_w)
+                    if x >= -2.0 && x <= plot_w + 2.0 {
+                        let y: f32 = price_to_y(vp, v, plot_h)
+                        if have_prev {
+                            m.add_line( prev_x, prev_y, x, y, color, 1.0)
+                        }
+                        prev_x = x
+                        prev_y = y
+                        have_prev = true
+                    } else {
+                        have_prev = false
+                    }
+                } else {
+                    have_prev = false
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+fn draw_polyline_sub(mut m: ChartMesh, bars: [market_core.Kline], values: [Option<f64>], vp: chart_core.Viewport, plot_w: f32, y0: f32, h: f32, lo: f64, hi: f64, color: ui.Color) {
+    let n: u64 = if bars.len() < values.len() { bars.len() } else { values.len() }
+    let prev_x: f32 = 0.0
+    let prev_y: f32 = 0.0
+    let have_prev: bool = false
+    let i: u64 = 0
+    while i < n {
+        match values[i] {
+            .None => { have_prev = false }
+            .Some(v) => {
+                if market_core.is_finite_f64(v) {
+                    let x: f32 = bar_to_x(vp, i, bars.len(), plot_w)
+                    if x >= -2.0 && x <= plot_w + 2.0 {
+                        let y: f32 = sub_y(v, lo, hi, y0, h)
+                        if have_prev {
+                            m.add_line( prev_x, prev_y, x, y, color, 1.0)
+                        }
+                        prev_x = x
+                        prev_y = y
+                        have_prev = true
+                    } else {
+                        have_prev = false
+                    }
+                } else {
+                    have_prev = false
+                }
+            }
+        }
+        i += 1
+    }
+}
+
+pub fn build_pane_mesh(pane: ChartPane, display_bars: [market_core.Kline], indicators_cfg: [IndicatorToggle], pine_out: Option<indicators.PineOutput>, plot_w: f32, plot_h: f32) -> ChartMesh {
+    let mesh = ChartMesh.new()
+    if plot_w <= 0.0 || plot_h <= 0.0 { return mesh }
+    let vp_eff = pane.vp
+    if pane.vp.auto_scale {
+        chart_core.Viewport.fit_y(mut vp_eff, display_bars, plot_w)
+    }
+    let bg = ui.Color.srgb(14, 15, 18, 1.0)
+    let grid_c = ui.Color.srgb(28, 31, 38, 1.0)
+    let bull_c = ui.Color.srgb(38, 166, 154, 1.0)
+    let bear_c = ui.Color.srgb(239, 83, 80, 1.0)
+    let crimson_c = ui.Color.srgb(200, 16, 24, 1.0)
+    let gray_c = ui.Color.srgb(156, 163, 175, 1.0)
+    mesh.add_rect( 0.0, 0.0, plot_w, plot_h, bg)
+
+    // Sub-pane activation: RSI/MACD builtin, or any non-overlay Pine plot.
+    let lower_active: bool = false
+    let ii: u64 = 0
+    while ii < indicators_cfg.len() {
+        if indicators_cfg[ii].enabled {
+            match indicators_cfg[ii].spec {
+                .Rsi { .. } | .Macd { .. } => { lower_active = true }
+                _ => {}
+            }
+        }
+        ii += 1
+    }
+    if !lower_active {
+        match pine_out {
+            .Some(out) => {
+                let pi: u64 = 0
+                while pi < out.plots.len() {
+                    if !out.plots[pi].overlay { lower_active = true }
+                    pi += 1
+                }
+            }
+            .None => {}
+        }
+    }
+    let main_h: f32 = if lower_active { plot_h * 0.74 } else { plot_h }
+    let sub_h: f32 = plot_h - main_h
+    let sub_y0: f32 = main_h
+
+    // Gridlines (main plot only).
+    for tick in chart_core.compute_price_ticks(vp_eff, main_h, 8) {
+        mesh.add_line( 0.0, tick.y, plot_w, tick.y, grid_c, 1.0)
+    }
+    for tick in chart_core.compute_time_ticks(display_bars, vp_eff, plot_w, pane.tf, 80.0) {
+        if tick.x >= 0.0 && tick.x <= plot_w {
+            mesh.add_line( tick.x, 0.0, tick.x, main_h, grid_c, 1.0)
+        }
+    }
+
+    // Volume histogram in the bottom 18% of the main plot.
+    let volume_on: bool = false
+    let vi: u64 = 0
+    while vi < indicators_cfg.len() {
+        if indicators_cfg[vi].enabled {
+            match indicators_cfg[vi].spec {
+                .Volume => { volume_on = true }
+                _ => {}
+            }
+        }
+        vi += 1
+    }
+    if volume_on && display_bars.len() > 0 {
+        let vol_h: f32 = main_h * 0.18
+        let vol_y0: f32 = main_h - vol_h
+        let max_vol: f64 = 0.0
+        let bi: u64 = 0
+        while bi < display_bars.len() {
+            if bar_to_x(vp_eff, bi, display_bars.len(), plot_w) >= -10.0 && bar_to_x(vp_eff, bi, display_bars.len(), plot_w) <= plot_w + 10.0 && display_bars[bi].volume > max_vol {
+                max_vol = display_bars[bi].volume
+            }
+            bi += 1
+        }
+        if max_vol > 0.0 {
+            let bw: f32 = vp_eff.bar_width_px * 0.8
+            let use_w: f32 = if bw < 1.0 { 1.0 } else { bw }
+            let bi2: u64 = 0
+            while bi2 < display_bars.len() {
+                let x: f32 = bar_to_x(vp_eff, bi2, display_bars.len(), plot_w)
+                if x >= -10.0 && x <= plot_w + 10.0 {
+                    let h: f32 = vol_h * (display_bars[bi2].volume / max_vol).to_f32()
+                    let col: ui.Color = if display_bars[bi2].close >= display_bars[bi2].open { bull_c } else { bear_c }
+                    mesh.add_rect( x - use_w * 0.5, vol_y0 + vol_h - h, use_w, h, col)
+                }
+                bi2 += 1
+            }
+        }
+    }
+
+    // Bars / line / area.
+    match pane.kind {
+        .Candles | .HollowCandles | .HeikinAshi | .Renko => {
+            let bi: u64 = 0
+            while bi < display_bars.len() {
+                let bar = display_bars[bi]
+                if market_core.is_finite_f64(bar.open) && market_core.is_finite_f64(bar.high) && market_core.is_finite_f64(bar.low) && market_core.is_finite_f64(bar.close) {
+                    let x: f32 = bar_to_x(vp_eff, bi, display_bars.len(), plot_w)
+                    if x >= -10.0 && x <= plot_w + 10.0 && vp_eff.bar_width_px > 0.0 {
+                        let bw: f32 = vp_eff.bar_width_px * 0.8
+                        let use_w: f32 = if bw < 1.0 { 1.0 } else { bw }
+                        let up: bool = bar.close >= bar.open
+                        let wick_c: ui.Color = if up { bull_c } else { bear_c }
+                        mesh.add_line( x, price_to_y(vp_eff, bar.high, main_h), x, price_to_y(vp_eff, bar.low, main_h), wick_c, 1.0)
+                        let y_open: f32 = price_to_y(vp_eff, bar.open, main_h)
+                        let y_close: f32 = price_to_y(vp_eff, bar.close, main_h)
+                        let top: f32 = if y_open < y_close { y_open } else { y_close }
+                        let bottom: f32 = if y_open > y_close { y_open } else { y_close }
+                        if pane.kind == bars.ChartKind.HollowCandles && up {
+                            let xl: f32 = x - use_w * 0.5
+                            let xr: f32 = x + use_w * 0.5
+                            mesh.add_line( xl, top, xr, top, bull_c, 1.0)
+                            mesh.add_line( xl, bottom, xr, bottom, bull_c, 1.0)
+                            mesh.add_line( xl, top, xl, bottom, bull_c, 1.0)
+                            mesh.add_line( xr, top, xr, bottom, bull_c, 1.0)
+                        } else if bottom > top {
+                            mesh.add_rect( x - use_w * 0.5, top, use_w, bottom - top, if up { bull_c } else { bear_c })
+                        } else {
+                            mesh.add_rect( x - use_w * 0.5, top, use_w, 1.0, if up { bull_c } else { bear_c })
+                        }
+                    }
+                }
+                bi += 1
+            }
+        }
+        .OhlcBars => {
+            let bi: u64 = 0
+            while bi < display_bars.len() {
+                let bar = display_bars[bi]
+                if market_core.is_finite_f64(bar.open) && market_core.is_finite_f64(bar.high) && market_core.is_finite_f64(bar.low) && market_core.is_finite_f64(bar.close) {
+                    let x: f32 = bar_to_x(vp_eff, bi, display_bars.len(), plot_w)
+                    if x >= -10.0 && x <= plot_w + 10.0 {
+                        let col: ui.Color = if bar.close >= bar.open { bull_c } else { bear_c }
+                        mesh.add_line( x, price_to_y(vp_eff, bar.high, main_h), x, price_to_y(vp_eff, bar.low, main_h), col, 1.0)
+                        mesh.add_line( x - 4.0, price_to_y(vp_eff, bar.open, main_h), x, price_to_y(vp_eff, bar.open, main_h), col, 1.0)
+                        mesh.add_line( x, price_to_y(vp_eff, bar.close, main_h), x + 4.0, price_to_y(vp_eff, bar.close, main_h), col, 1.0)
+                    }
+                }
+                bi += 1
+            }
+        }
+        .Line | .Area => {
+            let vals: Vec<Option<f64>> = []
+            for b in display_bars {
+                if market_core.is_finite_f64(b.close) { vals.push(.Some(b.close)) } else { vals.push(.None) }
+            }
+            if pane.kind == bars.ChartKind.Area {
+                let ai: u64 = 0
+                while ai + 1 < vals.len() {
+                    match (vals[ai], vals[ai + 1]) {
+                        (.Some(v0), .Some(v1)) => {
+                            let x0: f32 = bar_to_x(vp_eff, ai, display_bars.len(), plot_w)
+                            let x1: f32 = bar_to_x(vp_eff, ai + 1, display_bars.len(), plot_w)
+                            if x0 >= -2.0 && x1 <= plot_w + 2.0 {
+                                mesh.add_tri( x0, price_to_y(vp_eff, v0, main_h), x1, price_to_y(vp_eff, v1, main_h), x1, main_h, ui.Color.srgb(200, 16, 24, 0.5))
+                                mesh.add_tri( x0, price_to_y(vp_eff, v0, main_h), x1, main_h, x0, main_h, ui.Color.srgb(200, 16, 24, 0.5))
+                            }
+                        }
+                        _ => {}
+                    }
+                    ai += 1
+                }
+            }
+            draw_polyline(mut mesh, display_bars, vals, vp_eff, plot_w, main_h, crimson_c)
+        }
+    }
+
+    // Overlay indicators (builtin).
+    let oi: u64 = 0
+    while oi < indicators_cfg.len() {
+        if indicators_cfg[oi].enabled {
+            let series = indicators.compute_builtin(indicators_cfg[oi].spec, display_bars)
+            let si: u64 = 0
+            while si < series.len() {
+                if series[si].overlay && series[si].kind == indicators.PlotKind.Line {
+                    draw_polyline(mut mesh, display_bars, series[si].values, vp_eff, plot_w, main_h, color_from_rgba_u32(series[si].color_rgba))
+                }
+                si += 1
+            }
+        }
+        oi += 1
+    }
+
+    // Pine overlay plots.
+    match pine_out {
+        .Some(out) => {
+            let pi: u64 = 0
+            while pi < out.plots.len() {
+                let plot = out.plots[pi]
+                if plot.overlay {
+                    match plot.kind {
+                        .HLine => {
+                            match plot.hline_value {
+                                .Some(v) => {
+                                    let y: f32 = price_to_y(vp_eff, v, main_h)
+                                    if y >= 0.0 && y <= main_h {
+                                        mesh.add_dashed_h_line( y, 0.0, plot_w, color_from_rgba_u32(plot.color_rgba), 1.0)
+                                    }
+                                }
+                                .None => {}
+                            }
+                        }
+                        .Line => draw_polyline(mut mesh, display_bars, plot.values, vp_eff, plot_w, main_h, color_from_rgba_u32(plot.color_rgba))
+                        .Histogram => {}
+                        .Area => {}
+                    }
+                }
+                pi += 1
+            }
+        }
+        .None => {}
+    }
+
+    // Drawings.
+    for d in pane.drawings {
+        match d.tool {
+            .Cursor => {}
+            .HorizontalLine => {
+                let y: f32 = price_to_y(vp_eff, d.p1, main_h)
+                if y >= 0.0 && y <= main_h {
+                    mesh.add_dashed_h_line( y, 0.0, plot_w, color_from_rgba_u32(d.color_rgba), 1.0)
+                }
+            }
+            .TrendLine => {
+                match (find_bar_index(display_bars, d.t1_ms), find_bar_index(display_bars, d.t2_ms)) {
+                    (.Some(i1), .Some(i2)) => {
+                        mesh.add_line( bar_to_x(vp_eff, i1, display_bars.len(), plot_w), price_to_y(vp_eff, d.p1, main_h), bar_to_x(vp_eff, i2, display_bars.len(), plot_w), price_to_y(vp_eff, d.p2, main_h), color_from_rgba_u32(d.color_rgba), 1.0)
+                    }
+                    _ => {}
+                }
+            }
+            .PriceRange => {
+                match (find_bar_index(display_bars, d.t1_ms), find_bar_index(display_bars, d.t2_ms)) {
+                    (.Some(i1), .Some(i2)) => {
+                        let x1: f32 = bar_to_x(vp_eff, i1, display_bars.len(), plot_w)
+                        let x2: f32 = bar_to_x(vp_eff, i2, display_bars.len(), plot_w)
+                        let y1: f32 = price_to_y(vp_eff, d.p1, main_h)
+                        let y2: f32 = price_to_y(vp_eff, d.p2, main_h)
+                        let col: ui.Color = color_from_rgba_u32(d.color_rgba)
+                        mesh.add_line( x1, y1, x2, y1, col, 1.0)
+                        mesh.add_line( x1, y2, x2, y2, col, 1.0)
+                        mesh.add_line( x1, y1, x1, y2, col, 1.0)
+                        mesh.add_line( x2, y1, x2, y2, col, 1.0)
+                    }
+                    _ => {}
+                }
+            }
+            .FibRetracement => {
+                match (find_bar_index(display_bars, d.t1_ms), find_bar_index(display_bars, d.t2_ms)) {
+                    (.Some(i1), .Some(i2)) => {
+                        let x1: f32 = bar_to_x(vp_eff, i1, display_bars.len(), plot_w)
+                        let x2: f32 = bar_to_x(vp_eff, i2, display_bars.len(), plot_w)
+                        let col: ui.Color = color_from_rgba_u32(d.color_rgba)
+                        mesh.add_line( x1, price_to_y(vp_eff, d.p1, main_h), x2, price_to_y(vp_eff, d.p2, main_h), col, 1.0)
+                        for ratio in chart_core.fib_levels() {
+                            let y: f32 = price_to_y(vp_eff, chart_core.fib_price(d.p1, d.p2, ratio), main_h)
+                            if y >= 0.0 && y <= main_h {
+                                mesh.add_dashed_h_line( y, x1, x2, col, 1.0)
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // Draft anchor preview.
+    match pane.draft_anchor {
+        .Some((t_ms, price)) => {
+            match find_bar_index(display_bars, t_ms) {
+                .Some(idx) => {
+                    if pane.hovered && pane.hover_x >= 0.0 && pane.hover_x <= plot_w {
+                        let hy: f32 = if pane.hover_y > main_h { main_h } else { pane.hover_y }
+                        mesh.add_line( bar_to_x(vp_eff, idx, display_bars.len(), plot_w), price_to_y(vp_eff, price, main_h), pane.hover_x, hy, crimson_c, 1.0)
+                    }
+                }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+
+    // Last-price dashed line.
+    if display_bars.len() > 0 {
+        let last = display_bars[display_bars.len() - 1]
+        if market_core.is_finite_f64(last.close) {
+            let y: f32 = price_to_y(vp_eff, last.close, main_h)
+            if y >= 0.0 && y <= main_h {
+                mesh.add_dashed_h_line( y, 0.0, plot_w, crimson_c, 1.0)
+            }
+        }
+    }
+
+    // Sub-pane rendering (74% / 26% split).
+    if lower_active && sub_h > 0.0 {
+        mesh.add_line( 0.0, sub_y0, plot_w, sub_y0, grid_c, 1.0)
+        // RSI.
+        let ri: u64 = 0
+        while ri < indicators_cfg.len() {
+            if indicators_cfg[ri].enabled {
+                match indicators_cfg[ri].spec {
+                    .Rsi { .. } => {
+                        let series = indicators.compute_builtin(indicators_cfg[ri].spec, display_bars)
+                        let si: u64 = 0
+                        while si < series.len() {
+                            if series[si].kind == indicators.PlotKind.Line {
+                                draw_polyline_sub(mut mesh, display_bars, series[si].values, vp_eff, plot_w, sub_y0, sub_h, 0.0, 100.0, color_from_rgba_u32(series[si].color_rgba))
+                            }
+                            si += 1
+                        }
+                        mesh.add_dashed_h_line( sub_y(30.0, 0.0, 100.0, sub_y0, sub_h), 0.0, plot_w, grid_c, 1.0)
+                        mesh.add_dashed_h_line( sub_y(70.0, 0.0, 100.0, sub_y0, sub_h), 0.0, plot_w, grid_c, 1.0)
+                    }
+                    _ => {}
+                }
+            }
+            ri += 1
+        }
+        // MACD.
+        let mi: u64 = 0
+        while mi < indicators_cfg.len() {
+            if indicators_cfg[mi].enabled {
+                match indicators_cfg[mi].spec {
+                    .Macd { .. } => {
+                        let series = indicators.compute_builtin(indicators_cfg[mi].spec, display_bars)
+                        let lo: f64 = 0.0
+                        let hi: f64 = 0.0
+                        let have: bool = false
+                        let si: u64 = 0
+                        while si < series.len() {
+                            if series[si].kind == indicators.PlotKind.Line {
+                                let vi2: u64 = 0
+                                while vi2 < series[si].values.len() {
+                                    match series[si].values[vi2] {
+                                        .Some(v) => {
+                                            if market_core.is_finite_f64(v) {
+                                                if !have {
+                                                    lo = v
+                                                    hi = v
+                                                    have = true
+                                                } else {
+                                                    if v < lo { lo = v }
+                                                    if v > hi { hi = v }
+                                                }
+                                            }
+                                        }
+                                        .None => {}
+                                    }
+                                    vi2 += 1
+                                }
+                            }
+                            si += 1
+                        }
+                        if have {
+                            let pad: f64 = (hi - lo) * 0.1 + 0.001
+                            let lo2: f64 = lo - pad
+                            let hi2: f64 = hi + pad
+                            mesh.add_dashed_h_line( sub_y(0.0, lo2, hi2, sub_y0, sub_h), 0.0, plot_w, grid_c, 1.0)
+                            let si2: u64 = 0
+                            while si2 < series.len() {
+                                if series[si2].kind == indicators.PlotKind.Line {
+                                    draw_polyline_sub(mut mesh, display_bars, series[si2].values, vp_eff, plot_w, sub_y0, sub_h, lo2, hi2, color_from_rgba_u32(series[si2].color_rgba))
+                                }
+                                si2 += 1
+                            }
+                            let si3: u64 = 0
+                            while si3 < series.len() {
+                                if series[si3].name == "MACD Histogram" && series[si3].kind == indicators.PlotKind.Histogram {
+                                    let hv: u64 = 0
+                                    while hv < series[si3].values.len() {
+                                        match series[si3].values[hv] {
+                                            .Some(v) => {
+                                                if market_core.is_finite_f64(v) {
+                                                    let x: f32 = bar_to_x(vp_eff, hv, display_bars.len(), plot_w)
+                                                    if x >= -2.0 && x <= plot_w + 2.0 {
+                                                        let bw: f32 = if vp_eff.bar_width_px * 0.8 < 1.0 { 1.0 } else { vp_eff.bar_width_px * 0.8 }
+                                                        let y0l: f32 = sub_y(0.0, lo2, hi2, sub_y0, sub_h)
+                                                        let yv: f32 = sub_y(v, lo2, hi2, sub_y0, sub_h)
+                                                        if v >= 0.0 {
+                                                            mesh.add_rect( x - bw * 0.5, yv, bw, y0l - yv, bull_c)
+                                                        } else {
+                                                            mesh.add_rect( x - bw * 0.5, y0l, bw, yv - y0l, bear_c)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            .None => {}
+                                        }
+                                        hv += 1
+                                    }
+                                }
+                                si3 += 1
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            mi += 1
+        }
+        // Non-overlay Pine plots.
+        match pine_out {
+            .Some(out) => {
+                let lo: f64 = 0.0
+                let hi: f64 = 0.0
+                let have: bool = false
+                let pi: u64 = 0
+                while pi < out.plots.len() {
+                    if !out.plots[pi].overlay && out.plots[pi].kind == indicators.PlotKind.Line {
+                        let vi2: u64 = 0
+                        while vi2 < out.plots[pi].values.len() {
+                            match out.plots[pi].values[vi2] {
+                                .Some(v) => {
+                                    if market_core.is_finite_f64(v) {
+                                        if !have {
+                                            lo = v
+                                            hi = v
+                                            have = true
+                                        } else {
+                                            if v < lo { lo = v }
+                                            if v > hi { hi = v }
+                                        }
+                                    }
+                                }
+                                .None => {}
+                            }
+                            vi2 += 1
+                        }
+                    }
+                    pi += 1
+                }
+                if have {
+                    let pad: f64 = (hi - lo) * 0.1 + 0.001
+                    let lo2: f64 = lo - pad
+                    let hi2: f64 = hi + pad
+                    let pi2: u64 = 0
+                    while pi2 < out.plots.len() {
+                        if !out.plots[pi2].overlay {
+                            let plot = out.plots[pi2]
+                            match plot.kind {
+                                .HLine => {
+                                    match plot.hline_value {
+                                        .Some(v) => {
+                                            let y: f32 = sub_y(v, lo2, hi2, sub_y0, sub_h)
+                                            if y >= sub_y0 && y <= sub_y0 + sub_h {
+                                                mesh.add_dashed_h_line( y, 0.0, plot_w, color_from_rgba_u32(plot.color_rgba), 1.0)
+                                            }
+                                        }
+                                        .None => {}
+                                    }
+                                }
+                                .Line => draw_polyline_sub(mut mesh, display_bars, plot.values, vp_eff, plot_w, sub_y0, sub_h, lo2, hi2, color_from_rgba_u32(plot.color_rgba))
+                                .Histogram => {}
+                                .Area => {}
+                            }
+                        }
+                        pi2 += 1
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+
+    // Crosshair (clamped to main plot).
+    if pane.hovered {
+        let hx: f32 = if pane.hover_x < 0.0 { 0.0 } else if pane.hover_x > plot_w { plot_w } else { pane.hover_x }
+        let hy: f32 = if pane.hover_y < 0.0 { 0.0 } else if pane.hover_y > main_h { main_h } else { pane.hover_y }
+        mesh.add_line( hx, 0.0, hx, main_h, gray_c, 1.0)
+        mesh.add_line( 0.0, hy, plot_w, hy, gray_c, 1.0)
+    }
+    mesh
+}

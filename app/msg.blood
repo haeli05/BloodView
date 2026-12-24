@@ -1,0 +1,57 @@
+namespace bloodview
+
+@derive(Copy, Eq, Show) pub enum ActiveModal { None, SymbolPicker, TradingViewSettings, Indicators }
+
+@derive(Copy, Eq, Show) pub enum SidebarTab { Watchlist, Alerts, Paper }
+
+// Clone is structural in Blood v0.0.22: every variant payload (str, enums,
+// integers and floats) is cloneable, so AppMsg satisfies std.Clone without
+// an explicit impl or derive. ui.app.Runner.next relies on this.
+pub enum AppMsg {
+    Noop,
+    PumpMarket,
+    SelectPane { pane_id: u64 },
+    SetGridMode(chart_core.GridMode),
+    CycleGridMode,
+    SelectSymbol { symbol: str, source: market_core.DataSource },
+    SetTimeframe(market_core.Timeframe),
+    SetChartKind(bars.ChartKind),
+    CycleChartKind,
+    SetDataSource(market_core.DataSource),
+    ToggleLogScale,
+    ResetAutoScale { pane_id: u64 },
+    ChartHover { pane_id: u64, x: f32, y: f32, plot_w: f32, plot_h: f32 },
+    ChartLeave { pane_id: u64 },
+    ChartPan { pane_id: u64, dx: f32, dy: f32, plot_w: f32, plot_h: f32 },
+    ChartZoom { pane_id: u64, anchor_x: f32, factor: f32, plot_w: f32 },
+    ChartClick { pane_id: u64, x: f32, y: f32, plot_w: f32, plot_h: f32, clicks: u32 },
+    SelectDrawingTool(chart_core.DrawingTool),
+    ClearDrawings,
+    OpenModal(ActiveModal),
+    CloseModal,
+    SearchQueryChanged(str),
+    SubmitSearch,
+    ToggleIndicator(u64),
+    ToggleSidebar,
+    SelectSidebarTab(SidebarTab),
+    WatchlistAddInputChanged(str),
+    WatchlistAddSubmit,
+    WatchlistRemove(str),
+    WatchlistSelect(str),
+    AlertPriceInputChanged(str),
+    AlertAddSubmit,
+    AlertDelete(u64),
+    PaperQtyInputChanged(str),
+    PaperBuy,
+    PaperSell,
+    TogglePineDrawer,
+    PineSourceChanged(str),
+    PineRun,
+    PineSave,
+    TvSessionIdChanged(str),
+    TvSessionSignChanged(str),
+    TvAuthTokenChanged(str),
+    TvConnectAndTest,
+    TvSaveKeychain,
+    TvClearCredentials,
+}

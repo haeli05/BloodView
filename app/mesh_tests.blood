@@ -1,0 +1,166 @@
+namespace bloodview
+
+fn make_bars(count: u64) -> Vec<market_core.Kline> {
+    let out: Vec<market_core.Kline> = []
+    let i: u64 = 0
+    while i < count {
+        out.push(market_core.Kline {
+            open_time_ms: i.to_i64() * 900000,
+            open: 100.0 + i.to_f64(),
+            high: 101.0 + i.to_f64(),
+            low: 99.0 + i.to_f64(),
+            close: 100.5 + i.to_f64(),
+            volume: 1000.0 + i.to_f64(),
+            closed: false,
+        })
+        i += 1
+    }
+    out
+}
+
+fn test_pane(kind: bars.ChartKind) -> ChartPane {
+    ChartPane {
+        id: 0,
+        symbol: "NASDAQ:AAPL",
+        source: market_core.DataSource.TradingView,
+        tf: market_core.Timeframe.M15,
+        kind: kind,
+        vp: chart_core.Viewport.default(),
+        raw_bars: [],
+        drawings: [],
+        hover_x: 0.0,
+        hover_y: 0.0,
+        hovered: false,
+        draft_anchor: .None,
+        last_plot_w: 0.0,
+        last_plot_h: 0.0,
+        history_requested: false,
+    }
+}
+
+test "mesh emits triangles for candles" {
+    let cfg: Vec<IndicatorToggle> = []
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Candles), make_bars(20), cfg, .None, 800.0, 600.0)
+    assert mesh.tris.len() > 0
+}
+
+test "mesh emits triangles for line" {
+    let cfg: Vec<IndicatorToggle> = []
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Line), make_bars(20), cfg, .None, 800.0, 600.0)
+    assert mesh.tris.len() > 0
+}
+
+test "mesh emits triangles for area" {
+    let cfg: Vec<IndicatorToggle> = []
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Area), make_bars(20), cfg, .None, 800.0, 600.0)
+    assert mesh.tris.len() > 0
+}
+
+test "mesh emits triangles for heikin ashi" {
+    let cfg: Vec<IndicatorToggle> = []
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.HeikinAshi), make_bars(20), cfg, .None, 800.0, 600.0)
+    assert mesh.tris.len() > 0
+}
+
+test "mesh emits triangles for renko" {
+    let cfg: Vec<IndicatorToggle> = []
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Renko), make_bars(20), cfg, .None, 800.0, 600.0)
+    assert mesh.tris.len() > 0
+}
+
+test "mesh emits more than 128 triangles for 200 bars" {
+    let cfg: Vec<IndicatorToggle> = []
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Candles), make_bars(200), cfg, .None, 800.0, 600.0)
+    assert mesh.tris.len() > 128
+}
+
+test "update_pure switches symbol" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .SelectSymbol { symbol: "NASDAQ:MSFT", source: market_core.DataSource.TradingView })
+    assert s.panes[0].symbol == "NASDAQ:MSFT"
+    assert s.pending_commands.len() == 1
+    assert s.panes[0].raw_bars.len() == 0
+}
+
+test "update_pure switches timeframe" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .SetTimeframe(market_core.Timeframe.H1))
+    assert s.panes[0].tf == market_core.Timeframe.H1
+    assert s.pending_commands.len() == 1
+}
+
+test "update_pure cycles grid mode" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .CycleGridMode)
+    assert s.grid_mode == chart_core.GridMode.SplitV
+}
+
+test "update_pure toggles indicator" {
+    let s = AppState.initial()
+    assert s.indicators[0].enabled == false
+    AppState.update_pure(mut s, .ToggleIndicator(0))
+    assert s.indicators[0].enabled == true
+    AppState.update_pure(mut s, .ToggleIndicator(0))
+    assert s.indicators[0].enabled == false
+}
+
+test "update_pure runs pine script" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .PineRun)
+    match s.pine_output {
+        .Some(_) => {}
+        .None => assert false
+    }
+}
+
+test "update_pure places drawing on second click" {
+    let s = AppState.initial()
+    s.panes[0].raw_bars.push(market_core.Kline { open_time_ms: 0, open: 100.0, high: 101.0, low: 99.0, close: 100.5, volume: 1000.0, closed: false })
+    let i: u64 = 1
+    while i < 10 {
+        s.panes[0].raw_bars.push(market_core.Kline { open_time_ms: i.to_i64() * 900000, open: 100.0 + i.to_f64(), high: 101.0 + i.to_f64(), low: 99.0 + i.to_f64(), close: 100.5 + i.to_f64(), volume: 1000.0, closed: false })
+        i += 1
+    }
+    AppState.update_pure(mut s, .SelectDrawingTool(chart_core.DrawingTool.TrendLine))
+    AppState.update_pure(mut s, .ChartClick { pane_id: 0, x: 400.0, y: 200.0, plot_w: 800.0, plot_h: 400.0, clicks: 1 })
+    match s.panes[0].draft_anchor {
+        .Some(_) => {}
+        .None => assert false
+    }
+    AppState.update_pure(mut s, .ChartClick { pane_id: 0, x: 700.0, y: 200.0, plot_w: 800.0, plot_h: 400.0, clicks: 1 })
+    assert s.panes[0].drawings.len() == 1
+    assert s.next_drawing_id == 2
+}
+
+test "update_pure paper buy and sell" {
+    let s = AppState.initial()
+    s.panes[0].raw_bars.push(market_core.Kline { open_time_ms: 0, open: 100.0, high: 101.0, low: 99.0, close: 100.0, volume: 1000.0, closed: false })
+    AppState.update_pure(mut s, .PaperQtyInputChanged("1"))
+    AppState.update_pure(mut s, .PaperBuy)
+    assert s.paper_status == "Buy order placed"
+    AppState.update_pure(mut s, .PaperSell)
+    assert s.paper_status == "Sell order placed"
+}
+
+test "update_pure adds alert and triggers on crossing" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .AlertPriceInputChanged("150"))
+    AppState.update_pure(mut s, .AlertAddSubmit)
+    assert s.alerts.len() == 1
+    AppState.apply_market_event(mut s, .QuoteUpdate { quote: market_core.Quote { symbol: "NASDAQ:AAPL", last: 140.0, bid: 139.9, ask: 140.1, change: 0.0, change_pct: 0.0, volume: 100.0, exchange: "", description: "", currency: "", update_mode: "", timestamp_ms: 1000 } })
+    assert s.alert_triggers.len() == 0
+    AppState.apply_market_event(mut s, .QuoteUpdate { quote: market_core.Quote { symbol: "NASDAQ:AAPL", last: 160.0, bid: 159.9, ask: 160.1, change: 0.0, change_pct: 0.0, volume: 100.0, exchange: "", description: "", currency: "", update_mode: "", timestamp_ms: 2000 } })
+    assert s.alert_triggers.len() == 1
+}
+
+test "update_pure tradingview connect and clear" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .TvSessionIdChanged("sess123"))
+    AppState.update_pure(mut s, .TvConnectAndTest)
+    assert s.dirty_save_creds == true
+    assert s.tv_creds.sessionid == "sess123"
+    assert s.pending_commands.len() == 1
+    AppState.update_pure(mut s, .TvClearCredentials)
+    assert s.dirty_clear_creds == true
+    assert s.tv_session_input == ""
+}
