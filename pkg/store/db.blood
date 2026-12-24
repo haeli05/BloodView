@@ -1,3 +1,244 @@
 namespace store
 
 pub fn version() -> str { "0.1.0" }
+
+pub enum StoreError { Sql { detail: str }, Io { detail: str } }
+
+impl std.Show for StoreError {
+    fn show(e: StoreError, mut out: str) {
+        match e {
+            .Sql { detail } => { out.push("StoreError.Sql: "); out.push(detail) }
+            .Io { detail } => { out.push("StoreError.Io: "); out.push(detail) }
+        }
+    }
+}
+
+pub struct SavedPineScript { pub name: str, pub source: str, pub updated_ms: i64 }
+
+pub linear struct Store { priv db: bsqlite.Database }
+
+pub fn default_db_path() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("BLOODVIEW_DATA_DIR") {
+        .Some(dir) if dir != "" => "$dir/bloodview.db",
+        _ => match std.sys.Env.var("HOME") {
+            .Some(home) if home != "" => "$home/Library/Application Support/BloodView/bloodview.db",
+            _ => "bloodview.db",
+        },
+    }
+}
+
+priv fn val_int(v: bsqlite.OwnedVal) -> i64 fails { StoreError } {
+    match v.as_i64() {
+        .Some(x) => x,
+        .None => fail StoreError.Sql { detail: "expected integer value" },
+    }
+}
+
+priv fn val_real(v: bsqlite.OwnedVal) -> f64 fails { StoreError } {
+    match v.as_f64() {
+        .Some(x) => x,
+        .None => match v.as_i64() {
+            .Some(i) => i.to_f64(),
+            .None => fail StoreError.Sql { detail: "expected numeric value" },
+        },
+    }
+}
+
+priv fn val_text(v: bsqlite.OwnedVal) -> str fails { StoreError } {
+    match v.as_str() {
+        .Some(s) => s,
+        .None => fail StoreError.Sql { detail: "expected text value" },
+    }
+}
+
+priv fn val_bool(v: bsqlite.OwnedVal) -> bool fails { StoreError } {
+    match v.as_bool() {
+        .Some(b) => b,
+        .None => fail StoreError.Sql { detail: "expected boolean value" },
+    }
+}
+
+priv fn tf_to_str(tf: market_core.Timeframe) -> str {
+    match tf {
+        .M1 => "M1",
+        .M3 => "M3",
+        .M5 => "M5",
+        .M15 => "M15",
+        .M30 => "M30",
+        .H1 => "H1",
+        .H2 => "H2",
+        .H4 => "H4",
+        .D1 => "D1",
+        .W1 => "W1",
+        .Mo1 => "Mo1",
+    }
+}
+
+priv fn tf_from_str(s: str) -> market_core.Timeframe fails { StoreError } {
+    if s == "M1" { return market_core.Timeframe.M1 }
+    if s == "M3" { return market_core.Timeframe.M3 }
+    if s == "M5" { return market_core.Timeframe.M5 }
+    if s == "M15" { return market_core.Timeframe.M15 }
+    if s == "M30" { return market_core.Timeframe.M30 }
+    if s == "H1" { return market_core.Timeframe.H1 }
+    if s == "H2" { return market_core.Timeframe.H2 }
+    if s == "H4" { return market_core.Timeframe.H4 }
+    if s == "D1" { return market_core.Timeframe.D1 }
+    if s == "W1" { return market_core.Timeframe.W1 }
+    if s == "Mo1" { return market_core.Timeframe.Mo1 }
+    fail StoreError.Sql { detail: "unknown timeframe" }
+}
+
+priv fn drawing_tool_to_str(tool: chart_core.DrawingTool) -> str {
+    match tool {
+        .Cursor => "Cursor",
+        .TrendLine => "TrendLine",
+        .HorizontalLine => "HorizontalLine",
+        .FibRetracement => "FibRetracement",
+        .PriceRange => "PriceRange",
+    }
+}
+
+priv fn drawing_tool_from_str(s: str) -> chart_core.DrawingTool fails { StoreError } {
+    if s == "Cursor" { return chart_core.DrawingTool.Cursor }
+    if s == "TrendLine" { return chart_core.DrawingTool.TrendLine }
+    if s == "HorizontalLine" { return chart_core.DrawingTool.HorizontalLine }
+    if s == "FibRetracement" { return chart_core.DrawingTool.FibRetracement }
+    if s == "PriceRange" { return chart_core.DrawingTool.PriceRange }
+    fail StoreError.Sql { detail: "unknown drawing tool" }
+}
+
+priv fn alert_condition_to_str(cond: alert_core.AlertCondition) -> str {
+    match cond {
+        .CrossAbove => "CrossAbove",
+        .CrossBelow => "CrossBelow",
+        .Crossing => "Crossing",
+    }
+}
+
+priv fn alert_condition_from_str(s: str) -> alert_core.AlertCondition fails { StoreError } {
+    if s == "CrossAbove" { return alert_core.AlertCondition.CrossAbove }
+    if s == "CrossBelow" { return alert_core.AlertCondition.CrossBelow }
+    if s == "Crossing" { return alert_core.AlertCondition.Crossing }
+    fail StoreError.Sql { detail: "unknown alert condition" }
+}
+
+pub fn Store.open(path: str) -> Store needs { std.sys.Fs } fails { StoreError } {
+    let db: bsqlite.Database = try { bsqlite.Database.open_rw(path)? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    errdefer bsqlite.Database.close(move db)
+    try { db.exec("CREATE TABLE IF NOT EXISTS klines (symbol TEXT NOT NULL, tf TEXT NOT NULL, open_time_ms INTEGER NOT NULL, o REAL NOT NULL, h REAL NOT NULL, l REAL NOT NULL, c REAL NOT NULL, v REAL NOT NULL, closed INTEGER NOT NULL, PRIMARY KEY (symbol, tf, open_time_ms))")? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    try { db.exec("CREATE TABLE IF NOT EXISTS watchlist (ord INTEGER NOT NULL, symbol TEXT PRIMARY KEY NOT NULL)")? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    try { db.exec("CREATE TABLE IF NOT EXISTS drawings (id INTEGER PRIMARY KEY NOT NULL, symbol TEXT NOT NULL, tool TEXT NOT NULL, t1_ms INTEGER NOT NULL, p1 REAL NOT NULL, t2_ms INTEGER NOT NULL, p2 REAL NOT NULL, color_rgba INTEGER NOT NULL, label TEXT NOT NULL)")? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    try { db.exec("CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY NOT NULL, symbol TEXT NOT NULL, cond TEXT NOT NULL, target_price REAL NOT NULL, active INTEGER NOT NULL, once INTEGER NOT NULL, message TEXT NOT NULL, last_triggered_ms INTEGER NOT NULL)")? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    try { db.exec("CREATE TABLE IF NOT EXISTS pine_scripts (name TEXT PRIMARY KEY NOT NULL, source TEXT NOT NULL, updated_ms INTEGER NOT NULL)")? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    try { db.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY NOT NULL, val TEXT NOT NULL)")? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    Store { db: db }
+}
+
+pub fn Store.close(move s: Store) needs { std.sys.Fs } {
+    let Store { db } = move s
+    bsqlite.Database.close(move db)
+}
+
+pub fn Store.save_klines(mut s: Store, symbol: str, tf: market_core.Timeframe, bars: [market_core.Kline]) needs { std.sys.Fs } fails { StoreError } {
+    for bar in bars {
+        try { s.db.exec_params("INSERT OR REPLACE INTO klines (symbol, tf, open_time_ms, o, h, l, c, v, closed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", [bsqlite.OwnedVal.Text(std.bytes.of_str(symbol)), bsqlite.OwnedVal.Text(std.bytes.of_str(tf_to_str(tf))), bsqlite.OwnedVal.Int(bar.open_time_ms), bsqlite.OwnedVal.Real(bar.open), bsqlite.OwnedVal.Real(bar.high), bsqlite.OwnedVal.Real(bar.low), bsqlite.OwnedVal.Real(bar.close), bsqlite.OwnedVal.Real(bar.volume), bsqlite.OwnedVal.Int(if bar.closed { 1 } else { 0 })])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    }
+}
+
+pub fn Store.load_klines(mut s: Store, symbol: str, tf: market_core.Timeframe, limit: u64) -> Vec<market_core.Kline> needs { std.sys.Fs } fails { StoreError } {
+    let rs: bsqlite.RowSet = try { s.db.query_params("SELECT open_time_ms, o, h, l, c, v, closed FROM klines WHERE symbol = ?1 AND tf = ?2 ORDER BY open_time_ms ASC LIMIT ?3", [bsqlite.OwnedVal.Text(std.bytes.of_str(symbol)), bsqlite.OwnedVal.Text(std.bytes.of_str(tf_to_str(tf))), bsqlite.OwnedVal.Int(limit.to_i64())])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    let out: Vec<market_core.Kline> = []
+    for row in rs.rows {
+        if row.vals.len() < 7 { fail StoreError.Sql { detail: "row too short" } }
+        out.push(market_core.Kline { open_time_ms: val_int(row.vals[0])?, open: val_real(row.vals[1])?, high: val_real(row.vals[2])?, low: val_real(row.vals[3])?, close: val_real(row.vals[4])?, volume: val_real(row.vals[5])?, closed: val_bool(row.vals[6])? })
+    }
+    out
+}
+
+pub fn Store.save_watchlist(mut s: Store, symbols: [str]) needs { std.sys.Fs } fails { StoreError } {
+    let _ = try { s.db.exec_params("DELETE FROM watchlist", [])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    let idx: u64 = 0
+    for sym in symbols {
+        let _ = try { s.db.exec_params("INSERT INTO watchlist (ord, symbol) VALUES (?1, ?2)", [bsqlite.OwnedVal.Int(idx.to_i64()), bsqlite.OwnedVal.Text(std.bytes.of_str(sym))])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+        idx += 1
+    }
+}
+
+pub fn Store.load_watchlist(mut s: Store) -> Vec<str> needs { std.sys.Fs } fails { StoreError } {
+    let rs: bsqlite.RowSet = try { s.db.query_params("SELECT symbol FROM watchlist ORDER BY ord ASC", [])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    let out: Vec<str> = []
+    for row in rs.rows {
+        if row.vals.len() < 1 { fail StoreError.Sql { detail: "row too short" } }
+        out.push(val_text(row.vals[0])?)
+    }
+    out
+}
+
+pub fn Store.save_drawing(mut s: Store, d: chart_core.Drawing) needs { std.sys.Fs } fails { StoreError } {
+    let _ = try { s.db.exec_params("INSERT OR REPLACE INTO drawings (id, symbol, tool, t1_ms, p1, t2_ms, p2, color_rgba, label) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", [bsqlite.OwnedVal.Int(d.id.to_i64()), bsqlite.OwnedVal.Text(std.bytes.of_str(d.symbol)), bsqlite.OwnedVal.Text(std.bytes.of_str(drawing_tool_to_str(d.tool))), bsqlite.OwnedVal.Int(d.t1_ms), bsqlite.OwnedVal.Real(d.p1), bsqlite.OwnedVal.Int(d.t2_ms), bsqlite.OwnedVal.Real(d.p2), bsqlite.OwnedVal.Int(d.color_rgba.to_i64()), bsqlite.OwnedVal.Text(std.bytes.of_str(d.label))])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+}
+
+pub fn Store.load_drawings(mut s: Store, symbol: str) -> Vec<chart_core.Drawing> needs { std.sys.Fs } fails { StoreError } {
+    let rs: bsqlite.RowSet = try { s.db.query_params("SELECT id, symbol, tool, t1_ms, p1, t2_ms, p2, color_rgba, label FROM drawings WHERE symbol = ?1 ORDER BY id ASC", [bsqlite.OwnedVal.Text(std.bytes.of_str(symbol))])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    let out: Vec<chart_core.Drawing> = []
+    for row in rs.rows {
+        if row.vals.len() < 9 { fail StoreError.Sql { detail: "row too short" } }
+        let id_val = val_int(row.vals[0])?
+        if id_val < 0 { fail StoreError.Sql { detail: "negative drawing id" } }
+        let color_val = val_int(row.vals[7])?
+        if color_val < 0 { fail StoreError.Sql { detail: "negative color value" } }
+        out.push(chart_core.Drawing { id: id_val.to_u64(), symbol: val_text(row.vals[1])?, tool: drawing_tool_from_str(val_text(row.vals[2])?)?, t1_ms: val_int(row.vals[3])?, p1: val_real(row.vals[4])?, t2_ms: val_int(row.vals[5])?, p2: val_real(row.vals[6])?, color_rgba: color_val.to_u32(), label: val_text(row.vals[8])? })
+    }
+    out
+}
+
+pub fn Store.delete_drawings_for_symbol(mut s: Store, symbol: str) needs { std.sys.Fs } fails { StoreError } {
+    let _ = try { s.db.exec_params("DELETE FROM drawings WHERE symbol = ?1", [bsqlite.OwnedVal.Text(std.bytes.of_str(symbol))])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+}
+
+pub fn Store.save_alert(mut s: Store, r: alert_core.AlertRule) needs { std.sys.Fs } fails { StoreError } {
+    let _ = try { s.db.exec_params("INSERT OR REPLACE INTO alerts (id, symbol, cond, target_price, active, once, message, last_triggered_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", [bsqlite.OwnedVal.Int(r.id.to_i64()), bsqlite.OwnedVal.Text(std.bytes.of_str(r.symbol)), bsqlite.OwnedVal.Text(std.bytes.of_str(alert_condition_to_str(r.condition))), bsqlite.OwnedVal.Real(r.target_price), bsqlite.OwnedVal.Int(if r.active { 1 } else { 0 }), bsqlite.OwnedVal.Int(if r.once { 1 } else { 0 }), bsqlite.OwnedVal.Text(std.bytes.of_str(r.message)), bsqlite.OwnedVal.Int(r.last_triggered_ms)])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+}
+
+pub fn Store.load_alerts(mut s: Store) -> Vec<alert_core.AlertRule> needs { std.sys.Fs } fails { StoreError } {
+    let rs: bsqlite.RowSet = try { s.db.query_params("SELECT id, symbol, cond, target_price, active, once, message, last_triggered_ms FROM alerts ORDER BY id ASC", [])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    let out: Vec<alert_core.AlertRule> = []
+    for row in rs.rows {
+        if row.vals.len() < 8 { fail StoreError.Sql { detail: "row too short" } }
+        let id_val = val_int(row.vals[0])?
+        if id_val < 0 { fail StoreError.Sql { detail: "negative alert id" } }
+        out.push(alert_core.AlertRule { id: id_val.to_u64(), symbol: val_text(row.vals[1])?, condition: alert_condition_from_str(val_text(row.vals[2])?)?, target_price: val_real(row.vals[3])?, active: val_bool(row.vals[4])?, once: val_bool(row.vals[5])?, message: val_text(row.vals[6])?, last_triggered_ms: val_int(row.vals[7])? })
+    }
+    out
+}
+
+pub fn Store.delete_alert(mut s: Store, id: u64) needs { std.sys.Fs } fails { StoreError } {
+    let _ = try { s.db.exec_params("DELETE FROM alerts WHERE id = ?1", [bsqlite.OwnedVal.Int(id.to_i64())])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+}
+
+pub fn Store.save_pine_script(mut s: Store, name: str, source: str, updated_ms: i64) needs { std.sys.Fs } fails { StoreError } {
+    let _ = try { s.db.exec_params("INSERT OR REPLACE INTO pine_scripts (name, source, updated_ms) VALUES (?1, ?2, ?3)", [bsqlite.OwnedVal.Text(std.bytes.of_str(name)), bsqlite.OwnedVal.Text(std.bytes.of_str(source)), bsqlite.OwnedVal.Int(updated_ms)])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+}
+
+pub fn Store.load_pine_scripts(mut s: Store) -> Vec<SavedPineScript> needs { std.sys.Fs } fails { StoreError } {
+    let rs: bsqlite.RowSet = try { s.db.query_params("SELECT name, source, updated_ms FROM pine_scripts ORDER BY name ASC", [])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    let out: Vec<SavedPineScript> = []
+    for row in rs.rows {
+        if row.vals.len() < 3 { fail StoreError.Sql { detail: "row too short" } }
+        out.push(SavedPineScript { name: val_text(row.vals[0])?, source: val_text(row.vals[1])?, updated_ms: val_int(row.vals[2])? })
+    }
+    out
+}
+
+pub fn Store.set_setting(mut s: Store, key: str, val: str) needs { std.sys.Fs } fails { StoreError } {
+    let _ = try { s.db.exec_params("INSERT OR REPLACE INTO settings (key, val) VALUES (?1, ?2)", [bsqlite.OwnedVal.Text(std.bytes.of_str(key)), bsqlite.OwnedVal.Text(std.bytes.of_str(val))])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+}
+
+pub fn Store.get_setting(mut s: Store, key: str) -> Option<str> needs { std.sys.Fs } fails { StoreError } {
+    let rs: bsqlite.RowSet = try { s.db.query_params("SELECT val FROM settings WHERE key = ?1", [bsqlite.OwnedVal.Text(std.bytes.of_str(key))])? } catch { e => fail StoreError.Sql { detail: std.text.show(e) } }
+    if rs.rows.len() == 0 { return .None }
+    let row = rs.rows[0]
+    if row.vals.len() < 1 { fail StoreError.Sql { detail: "row too short" } }
+    .Some(val_text(row.vals[0])?)
+}

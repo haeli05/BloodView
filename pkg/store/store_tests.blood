@@ -1,0 +1,176 @@
+namespace store
+
+priv fn cleanup(path: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)? } catch { e => () }
+    try { std.sys.Fs.remove("$path-wal")? } catch { e => () }
+    try { std.sys.Fs.remove("$path-shm")? } catch { e => () }
+    try { std.sys.Fs.remove("$path-journal")? } catch { e => () }
+}
+
+test "version_value" {
+    assert version() == "0.1.0"
+}
+
+test "klines roundtrip ascending and limit" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = "/tmp/bloodview_wave8_klines.db"
+        let s = Store.open(path)?
+        defer cleanup(path)
+        defer s.close()
+        s.save_klines("BTC", market_core.Timeframe.M1, [market_core.Kline { open_time_ms: 2000, open: 2.0, high: 2.1, low: 1.9, close: 2.05, volume: 20.0, closed: true }, market_core.Kline { open_time_ms: 1000, open: 1.0, high: 1.1, low: 0.9, close: 1.05, volume: 10.0, closed: true }, market_core.Kline { open_time_ms: 3000, open: 3.0, high: 3.1, low: 2.9, close: 3.05, volume: 30.0, closed: false }])?
+        let loaded = s.load_klines("BTC", market_core.Timeframe.M1, 100)?
+        assert loaded.len() == 3
+        assert loaded[0].open_time_ms == 1000
+        assert loaded[1].open_time_ms == 2000
+        assert loaded[2].open_time_ms == 3000
+        assert loaded[0].close == 1.05
+        let limited = s.load_klines("BTC", market_core.Timeframe.M1, 1)?
+        assert limited.len() == 1
+        assert limited[0].open_time_ms == 1000
+        s.save_klines("BTC", market_core.Timeframe.M1, [market_core.Kline { open_time_ms: 1000, open: 1.0, high: 1.2, low: 0.9, close: 1.15, volume: 11.0, closed: true }])?
+        let after_upsert = s.load_klines("BTC", market_core.Timeframe.M1, 100)?
+        assert after_upsert.len() == 3
+        assert after_upsert[0].close == 1.15
+    }
+}
+
+test "watchlist order and replace" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = "/tmp/bloodview_wave8_watchlist.db"
+        let s = Store.open(path)?
+        defer cleanup(path)
+        defer s.close()
+        s.save_watchlist(["ETH", "BTC", "SOL"])?
+        let loaded = s.load_watchlist()?
+        assert loaded.len() == 3
+        assert loaded[0] == "ETH"
+        assert loaded[1] == "BTC"
+        assert loaded[2] == "SOL"
+        s.save_watchlist(["DOGE"])?
+        let replaced = s.load_watchlist()?
+        assert replaced.len() == 1
+        assert replaced[0] == "DOGE"
+    }
+}
+
+test "drawings save load delete and injection safe" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = "/tmp/bloodview_wave8_drawings.db"
+        let s = Store.open(path)?
+        defer cleanup(path)
+        defer s.close()
+        s.save_drawing(chart_core.Drawing { id: 1, symbol: "BTC", tool: chart_core.DrawingTool.TrendLine, t1_ms: 1000, p1: 100.0, t2_ms: 2000, p2: 110.0, color_rgba: 16711680, label: "O'Reilly's; DROP TABLE drawings; --" })?
+        s.save_drawing(chart_core.Drawing { id: 2, symbol: "BTC", tool: chart_core.DrawingTool.HorizontalLine, t1_ms: 0, p1: 50.0, t2_ms: 0, p2: 50.0, color_rgba: 255, label: "flat" })?
+        s.save_drawing(chart_core.Drawing { id: 3, symbol: "ETH", tool: chart_core.DrawingTool.Cursor, t1_ms: 0, p1: 0.0, t2_ms: 0, p2: 0.0, color_rgba: 0, label: "other" })?
+        let loaded = s.load_drawings("BTC")?
+        assert loaded.len() == 2
+        assert loaded[0].id == 1
+        assert loaded[0].label == "O'Reilly's; DROP TABLE drawings; --"
+        assert loaded[0].tool == chart_core.DrawingTool.TrendLine
+        assert loaded[1].id == 2
+        let still_ok = s.load_drawings("ETH")?
+        assert still_ok.len() == 1
+        s.delete_drawings_for_symbol("BTC")?
+        assert s.load_drawings("BTC")?.len() == 0
+        assert s.load_drawings("ETH")?.len() == 1
+    }
+}
+
+test "alerts save load delete" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = "/tmp/bloodview_wave8_alerts.db"
+        let s = Store.open(path)?
+        defer cleanup(path)
+        defer s.close()
+        s.save_alert(alert_core.AlertRule { id: 1, symbol: "BTC", condition: alert_core.AlertCondition.CrossAbove, target_price: 70000.0, active: true, once: false, message: "BTC above 70k", last_triggered_ms: -1 })?
+        s.save_alert(alert_core.AlertRule { id: 2, symbol: "ETH", condition: alert_core.AlertCondition.CrossBelow, target_price: 2000.0, active: true, once: true, message: "ETH below 2k", last_triggered_ms: 123 })?
+        let loaded = s.load_alerts()?
+        assert loaded.len() == 2
+        assert loaded[0].id == 1
+        assert loaded[0].condition == alert_core.AlertCondition.CrossAbove
+        assert loaded[1].id == 2
+        assert loaded[1].condition == alert_core.AlertCondition.CrossBelow
+        assert loaded[1].once
+        s.delete_alert(1)?
+        let after = s.load_alerts()?
+        assert after.len() == 1
+        assert after[0].id == 2
+    }
+}
+
+test "pine scripts save load overwrite" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = "/tmp/bloodview_wave8_pine.db"
+        let s = Store.open(path)?
+        defer cleanup(path)
+        defer s.close()
+        s.save_pine_script("ema", "// v1", 1000)?
+        s.save_pine_script("rsi", "// rsi", 2000)?
+        let loaded = s.load_pine_scripts()?
+        assert loaded.len() == 2
+        s.save_pine_script("ema", "// v2", 3000)?
+        let after = s.load_pine_scripts()?
+        assert after.len() == 2
+        let found_ema = false
+        for script in after {
+            if script.name == "ema" {
+                assert script.source == "// v2"
+                assert script.updated_ms == 3000
+                found_ema = true
+            }
+        }
+        assert found_ema
+    }
+}
+
+test "settings get set overwrite" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = "/tmp/bloodview_wave8_settings.db"
+        let s = Store.open(path)?
+        defer cleanup(path)
+        defer s.close()
+        assert s.get_setting("missing")? is .None
+        s.set_setting("theme", "dark")?
+        assert s.get_setting("theme")? == .Some("dark")
+        s.set_setting("theme", "light")?
+        assert s.get_setting("theme")? == .Some("light")
+    }
+}
+
+test "credentials save load roundtrip" {
+    provide { ui.desktop.CredentialHost.Memory, std.sys.SystemEnv } {
+        save_tv_credentials(market_core.TvCredentials { sessionid: "sid", sessionid_sign: "sign", auth_token: "tok" })?
+        let loaded = load_tv_credentials()
+        assert loaded.sessionid == "sid"
+        assert loaded.sessionid_sign == "sign"
+        assert loaded.auth_token == "tok"
+    }
+}
+
+test "credentials clear to empty" {
+    provide { ui.desktop.CredentialHost.Memory, std.sys.SystemEnv } {
+        save_tv_credentials(market_core.TvCredentials { sessionid: "sid", sessionid_sign: "sign", auth_token: "tok" })?
+        clear_tv_credentials()
+        let loaded = load_tv_credentials()
+        assert loaded.sessionid == ""
+        assert loaded.sessionid_sign == ""
+        assert loaded.auth_token == ""
+    }
+}
+
+test "credentials partial update deletes cleared field" {
+    provide { ui.desktop.CredentialHost.Memory, std.sys.SystemEnv } {
+        save_tv_credentials(market_core.TvCredentials { sessionid: "sid", sessionid_sign: "sign", auth_token: "tok" })?
+        save_tv_credentials(market_core.TvCredentials { sessionid: "sid2", sessionid_sign: "sign" })?
+        let loaded = load_tv_credentials()
+        assert loaded.sessionid == "sid2"
+        assert loaded.sessionid_sign == "sign"
+        assert loaded.auth_token == ""
+    }
+}
+
+test "keychain_disabled default" {
+    provide { std.sys.SystemEnv } {
+        assert !keychain_disabled()
+    }
+}
