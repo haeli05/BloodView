@@ -1,0 +1,20 @@
+Package {
+    name: "bloodview"
+    entry: "bloodview.main"
+    caps: [.Clock, .Db, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    test_caps: [.Clock, .Db, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "market_core" },
+        Dep { name: "bars" },
+        Dep { name: "chart_core" },
+        Dep { name: "indicators" },
+        Dep { name: "alert_core" },
+        Dep { name: "tradingview", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "market", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "store", caps: [.Clock, .Env, .Fs, .Db, .Stdio], allow_ffi: true },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
+        Dep { name: "ui.tokens", source: .Blood },
+    ]
+}

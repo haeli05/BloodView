@@ -1,0 +1,8 @@
+Package {
+    name: "bars"
+    caps: []
+    test_caps: []
+    deps: [
+        Dep { name: "market_core" },
+    ]
+}

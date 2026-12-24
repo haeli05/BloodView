@@ -1,0 +1,42 @@
+namespace market_core
+
+@derive(Copy, Show) pub struct Kline { pub open_time_ms: i64, pub open: f64, pub high: f64, pub low: f64, pub close: f64, pub volume: f64, pub closed: bool }
+
+pub fn is_finite_f64(x: f64) -> bool {
+    x == x && x != 1.0 / 0.0 && x != -1.0 / 0.0
+}
+
+pub fn Kline.is_valid(k: Kline) -> bool {
+    is_finite_f64(k.open) && is_finite_f64(k.high) && is_finite_f64(k.low) && is_finite_f64(k.close) && is_finite_f64(k.volume)
+        && k.open > 0.0 && k.high > 0.0 && k.low > 0.0 && k.close > 0.0
+        && k.high >= k.low && k.high >= k.open && k.high >= k.close
+        && k.low <= k.open && k.low <= k.close
+        && k.volume >= 0.0
+}
+
+pub fn sort_klines(mut bars: Vec<Kline>) {
+    bars.sort_by { (a: Kline, b: Kline) -> Ordering => a.open_time_ms.cmp(b.open_time_ms) }
+}
+
+pub fn merge_klines(mut dst: Vec<Kline>, incoming: [Kline]) {
+    for bar in incoming {
+        if !Kline.is_valid(bar) {
+            continue
+        }
+        let idx: u64 = 0
+        let found: bool = false
+        while idx < dst.len() {
+            if dst[idx].open_time_ms == bar.open_time_ms {
+                found = true
+                break
+            }
+            idx += 1
+        }
+        if found {
+            dst[idx] = bar
+        } else {
+            dst.push(bar)
+        }
+    }
+    sort_klines(mut dst)
+}

@@ -1,0 +1,131 @@
+namespace market_core
+
+@derive(Copy, Eq, Show) pub struct UtcDateTime { pub year: i64, pub month: u64, pub day: u64, pub hour: u64, pub minute: u64, pub second: u64 }
+
+fn div_euclid(a: i64, b: i64) -> i64 {
+    let q: i64 = a / b
+    let r: i64 = a % b
+    if r != 0 && ((r < 0) != (b < 0)) {
+        q - 1
+    } else {
+        q
+    }
+}
+
+fn rem_euclid(a: i64, b: i64) -> i64 {
+    let r: i64 = a % b
+    if r != 0 && ((r < 0) != (b < 0)) {
+        r + b
+    } else {
+        r
+    }
+}
+
+fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
+    let days: i64 = days_since_epoch + 719468
+    let era: i64 = div_euclid(days, 146097)
+    let day_of_era: i64 = rem_euclid(days, 146097)
+    let year_of_era: i64 = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
+    let day_of_year: i64 = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100)
+    let month_prime: i64 = (5 * day_of_year + 2) / 153
+    let day: i64 = day_of_year - (153 * month_prime + 2) / 5 + 1
+    let month: i64 = if month_prime < 10 { month_prime + 3 } else { month_prime - 9 }
+    (year_of_era + era * 400 + (if month <= 2 { 1 } else { 0 }), month, day)
+}
+
+pub fn unix_ms_to_utc(ms: i64) -> UtcDateTime {
+    let seconds: i64 = div_euclid(ms, 1000)
+    let days: i64 = div_euclid(seconds, 86400)
+    let rem: i64 = rem_euclid(seconds, 86400)
+    let (year, month, day) = civil_from_days(days)
+    UtcDateTime {
+        year: year,
+        month: month.to_u64(),
+        day: day.to_u64(),
+        hour: (rem / 3600).to_u64(),
+        minute: ((rem % 3600) / 60).to_u64(),
+        second: (rem % 60).to_u64(),
+    }
+}
+
+fn month_abbrev(m: u64) -> str {
+    match m {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        _ => "Dec",
+    }
+}
+
+fn push_padded_u64(mut s: str, v: u64) {
+    if v < 10 {
+        s.push("0")
+    }
+    std.text.push_u64(mut s, v)
+}
+
+pub fn format_hhmm(dt: UtcDateTime) -> str {
+    let out: str = ""
+    push_padded_u64(mut out, dt.hour)
+    out.push(":")
+    push_padded_u64(mut out, dt.minute)
+    out
+}
+
+pub fn format_dd_mon(dt: UtcDateTime) -> str {
+    let out: str = ""
+    push_padded_u64(mut out, dt.day)
+    out.push(" ")
+    out.push(month_abbrev(dt.month))
+    out
+}
+
+pub fn format_mon_yyyy(dt: UtcDateTime) -> str {
+    let out: str = ""
+    out.push(month_abbrev(dt.month))
+    out.push(" ")
+    std.text.push_i64(mut out, dt.year)
+    out
+}
+
+pub fn format_price(price: f64, decimals: u64) -> str {
+    if !is_finite_f64(price) {
+        return "--"
+    }
+    let dec: u64 = if decimals > 8 { 8 } else { decimals }
+    let neg: bool = price < 0.0
+    let abs_price: f64 = if neg { -price } else { price }
+    let pow: i64 = 1
+    for _ in 0..dec {
+        pow *= 10
+    }
+    let scaled: f64 = abs_price * pow.to_f64()
+    let rounded: i64 = (scaled + 0.5).to_i64()
+    let int_part: i64 = rounded / pow
+    let frac_part: i64 = rounded % pow
+    let out: str = ""
+    if neg {
+        out.push("-")
+    }
+    std.text.push_i64(mut out, int_part)
+    if dec > 0 {
+        out.push(".")
+        let frac: i64 = frac_part
+        let divisor: i64 = pow
+        while divisor > 1 {
+            divisor /= 10
+            let digit: i64 = frac / divisor
+            frac %= divisor
+            std.text.push_u64(mut out, digit.to_u64())
+        }
+    }
+    out
+}

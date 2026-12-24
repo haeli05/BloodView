@@ -1,0 +1,266 @@
+namespace market_core
+
+@derive(Copy, Eq, Show) pub enum Timeframe { M1, M3, M5, M15, M30, H1, H2, H4, D1, W1, Mo1 }
+
+pub fn Timeframe.tv_resolution(tf: Timeframe) -> str {
+    match tf {
+        .M1 => "1",
+        .M3 => "3",
+        .M5 => "5",
+        .M15 => "15",
+        .M30 => "30",
+        .H1 => "60",
+        .H2 => "120",
+        .H4 => "240",
+        .D1 => "1D",
+        .W1 => "1W",
+        .Mo1 => "1M",
+    }
+}
+
+pub fn Timeframe.binance_interval(tf: Timeframe) -> str {
+    match tf {
+        .M1 => "1m",
+        .M3 => "3m",
+        .M5 => "5m",
+        .M15 => "15m",
+        .M30 => "30m",
+        .H1 => "1h",
+        .H2 => "2h",
+        .H4 => "4h",
+        .D1 => "1d",
+        .W1 => "1w",
+        .Mo1 => "1M",
+    }
+}
+
+pub fn Timeframe.yahoo_interval(tf: Timeframe) -> str {
+    match tf {
+        .M1 => "1m",
+        .M3 => "5m",
+        .M5 => "5m",
+        .M15 => "15m",
+        .M30 => "30m",
+        .H1 => "60m",
+        .H2 => "60m",
+        .H4 => "60m",
+        .D1 => "1d",
+        .W1 => "1wk",
+        .Mo1 => "1mo",
+    }
+}
+
+pub fn Timeframe.duration_ms(tf: Timeframe) -> i64 {
+    match tf {
+        .M1 => 60000,
+        .M3 => 180000,
+        .M5 => 300000,
+        .M15 => 900000,
+        .M30 => 1800000,
+        .H1 => 3600000,
+        .H2 => 7200000,
+        .H4 => 14400000,
+        .D1 => 86400000,
+        .W1 => 604800000,
+        .Mo1 => 2592000000,
+    }
+}
+
+pub fn Timeframe.label(tf: Timeframe) -> str {
+    match tf {
+        .M1 => "1m",
+        .M3 => "3m",
+        .M5 => "5m",
+        .M15 => "15m",
+        .M30 => "30m",
+        .H1 => "1H",
+        .H2 => "2H",
+        .H4 => "4H",
+        .D1 => "1D",
+        .W1 => "1W",
+        .Mo1 => "1M",
+    }
+}
+
+pub fn Timeframe.all() -> Vec<Timeframe> {
+    let v: Vec<Timeframe> = []
+    v.push(Timeframe.M1)
+    v.push(Timeframe.M3)
+    v.push(Timeframe.M5)
+    v.push(Timeframe.M15)
+    v.push(Timeframe.M30)
+    v.push(Timeframe.H1)
+    v.push(Timeframe.H2)
+    v.push(Timeframe.H4)
+    v.push(Timeframe.D1)
+    v.push(Timeframe.W1)
+    v.push(Timeframe.Mo1)
+    v
+}
+
+pub fn Timeframe.parse(raw: str) -> Option<Timeframe> {
+    let t: str = raw.trim()
+    let n: u64 = t.len()
+    let i: u64 = 0
+    let count: i64 = 0
+    while i < n {
+        let b: u64 = t.byte(i).to_u64()
+        if b >= 48 && b <= 57 {
+            count = count * 10 + (b - 48).to_i64()
+            if count > 1000000 {
+                return .None
+            }
+            i += 1
+        } else {
+            break
+        }
+    }
+    if i == 0 {
+        return .None
+    }
+    while i < n {
+        let b: u64 = t.byte(i).to_u64()
+        if b == 32 || b == 9 || b == 10 || b == 11 || b == 12 || b == 13 {
+            i += 1
+        } else {
+            break
+        }
+    }
+    if i >= n {
+        if count == 1 {
+            return .Some(Timeframe.M1)
+        }
+        if count == 3 {
+            return .Some(Timeframe.M3)
+        }
+        if count == 5 {
+            return .Some(Timeframe.M5)
+        }
+        if count == 15 {
+            return .Some(Timeframe.M15)
+        }
+        if count == 30 {
+            return .Some(Timeframe.M30)
+        }
+        if count == 60 {
+            return .Some(Timeframe.H1)
+        }
+        if count == 120 {
+            return .Some(Timeframe.H2)
+        }
+        if count == 240 {
+            return .Some(Timeframe.H4)
+        }
+        return .None
+    }
+    if n - i != 1 {
+        return .None
+    }
+    let ub: u64 = t.byte(i).to_u64()
+    if ub == 77 {
+        if count == 1 {
+            return .Some(Timeframe.Mo1)
+        }
+        return .None
+    }
+    if ub >= 65 && ub <= 90 {
+        // Uppercase A-Z except 'M' (months are case-sensitive).
+        match ub {
+            83 => {
+                if count >= 1 && count <= 59 {
+                    return .None
+                }
+                return .None
+            }
+            72 => {
+                if count == 1 {
+                    return .Some(Timeframe.H1)
+                }
+                if count == 2 {
+                    return .Some(Timeframe.H2)
+                }
+                if count == 4 {
+                    return .Some(Timeframe.H4)
+                }
+                return .None
+            }
+            68 => {
+                if count == 1 {
+                    return .Some(Timeframe.D1)
+                }
+                return .None
+            }
+            87 => {
+                if count == 1 {
+                    return .Some(Timeframe.W1)
+                }
+                return .None
+            }
+            89 => return .None,
+            _ => return .None,
+        }
+    }
+    let lb: u64 = if ub >= 65 && ub <= 90 { ub + 32 } else { ub }
+    match lb {
+        115 => return .None,
+        109 => {
+            if count == 1 {
+                return .Some(Timeframe.M1)
+            }
+            if count == 3 {
+                return .Some(Timeframe.M3)
+            }
+            if count == 5 {
+                return .Some(Timeframe.M5)
+            }
+            if count == 15 {
+                return .Some(Timeframe.M15)
+            }
+            if count == 30 {
+                return .Some(Timeframe.M30)
+            }
+            if count == 60 {
+                return .Some(Timeframe.H1)
+            }
+            if count == 120 {
+                return .Some(Timeframe.H2)
+            }
+            if count == 240 {
+                return .Some(Timeframe.H4)
+            }
+            return .None
+        }
+        104 => {
+            if count == 1 {
+                return .Some(Timeframe.H1)
+            }
+            if count == 2 {
+                return .Some(Timeframe.H2)
+            }
+            if count == 4 {
+                return .Some(Timeframe.H4)
+            }
+            return .None
+        }
+        100 => {
+            if count == 1 {
+                return .Some(Timeframe.D1)
+            }
+            return .None
+        }
+        119 => {
+            if count == 1 {
+                return .Some(Timeframe.W1)
+            }
+            return .None
+        }
+        89 => return .None,
+        77 => {
+            if count == 1 {
+                return .Some(Timeframe.Mo1)
+            }
+            return .None
+        }
+        _ => return .None,
+    }
+}

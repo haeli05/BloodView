@@ -1,0 +1,5 @@
+Package {
+    name: "market_core"
+    caps: []
+    test_caps: []
+}

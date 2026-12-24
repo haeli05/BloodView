@@ -1,7 +1,9 @@
-/target
-/target-*
-/packaging/flatpak/cargo-sources.json
-/.DS_Store
-*.profraw
-/.pine-corpus
-/.idea
+.blood-toolchain/
+.blood-cache/
+.blood/
+.blood-docs/
+target/
+.DS_Store
+*.db
+*.db-wal
+*.db-shm

@@ -1,0 +1,117 @@
+namespace market_core
+
+pub fn version() -> str { "0.1.0" }
+
+@derive(Copy, Eq, Show) pub enum DataSource { TradingView, Binance, Yahoo, Custom }
+
+fn eq_ignore_case(a: str, b: str) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        let x: u64 = a.byte(i).to_u64()
+        let y: u64 = b.byte(i).to_u64()
+        let xf: u64 = if x >= 65 && x <= 90 { x + 32 } else { x }
+        let yf: u64 = if y >= 65 && y <= 90 { y + 32 } else { y }
+        if xf != yf {
+            return false
+        }
+    }
+    true
+}
+
+pub fn DataSource.label(s: DataSource) -> str {
+    match s {
+        .TradingView => "TradingView",
+        .Binance => "Binance",
+        .Yahoo => "Yahoo",
+        .Custom => "Custom",
+    }
+}
+
+pub fn DataSource.parse(raw: str) -> Option<DataSource> {
+    let t: str = raw.trim()
+    if eq_ignore_case(t, "tradingview") || eq_ignore_case(t, "tv") {
+        return .Some(DataSource.TradingView)
+    }
+    if eq_ignore_case(t, "binance") {
+        return .Some(DataSource.Binance)
+    }
+    if eq_ignore_case(t, "yahoo") {
+        return .Some(DataSource.Yahoo)
+    }
+    if eq_ignore_case(t, "custom") {
+        return .Some(DataSource.Custom)
+    }
+    .None
+}
+
+pub struct TvCredentials { pub sessionid: str = "", pub sessionid_sign: str = "", pub auth_token: str = "" }
+
+pub fn TvCredentials.empty() -> TvCredentials { TvCredentials {} }
+
+pub fn TvCredentials.is_empty(c: TvCredentials) -> bool {
+    c.sessionid.is_empty() && c.sessionid_sign.is_empty() && c.auth_token.is_empty()
+}
+
+pub fn TvCredentials.has_auth_token(c: TvCredentials) -> bool {
+    !c.auth_token.is_empty() && c.auth_token != "unauthorized_user_token"
+}
+
+pub fn TvCredentials.has_session(c: TvCredentials) -> bool { !c.sessionid.is_empty() }
+
+pub fn TvCredentials.clone_creds(c: TvCredentials) -> TvCredentials {
+    TvCredentials { sessionid: c.sessionid.clone(), sessionid_sign: c.sessionid_sign.clone(), auth_token: c.auth_token.clone() }
+}
+
+impl std.Show for TvCredentials {
+    fn show(x: Self, mut s: str) {
+        s.push("TvCredentials { sessionid: ")
+        s.push(if x.sessionid.is_empty() { "<empty>" } else { "<set>" })
+        s.push(", sessionid_sign: ")
+        s.push(if x.sessionid_sign.is_empty() { "<empty>" } else { "<set>" })
+        s.push(", auth_token: ")
+        s.push(if x.auth_token.is_empty() { "<empty>" } else { "<set>" })
+        s.push(" }")
+    }
+}
+
+pub enum ConnectionState {
+    Disconnected,
+    Connecting,
+    ConnectedPro { username: str, plan: str },
+    ConnectedFree,
+    Error { message: str },
+}
+
+pub enum ProviderError {
+    Network { detail: str },
+    Auth { detail: str },
+    ChallengeBlocked { detail: str },
+    Protocol { detail: str },
+    RateLimited,
+    NotFound { symbol: str },
+}
+
+impl std.Show for ProviderError {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .Network { detail } => { s.push("Network("); s.push(detail); s.push(")") }
+            .Auth { detail } => { s.push("Auth("); s.push(detail); s.push(")") }
+            .ChallengeBlocked { detail } => { s.push("ChallengeBlocked("); s.push(detail); s.push(")") }
+            .Protocol { detail } => { s.push("Protocol("); s.push(detail); s.push(")") }
+            .RateLimited => s.push("RateLimited"),
+            .NotFound { symbol } => { s.push("NotFound("); s.push(symbol); s.push(")") }
+        }
+    }
+}
+
+pub enum MarketEvent {
+    Connection(ConnectionState),
+    Snapshot { pane_id: u64, symbol: str, tf: Timeframe, bars: Vec<Kline> },
+    HistoryPrepended { pane_id: u64, bars: Vec<Kline> },
+    BarUpdate { pane_id: u64, bar: Kline },
+    QuoteUpdate { quote: Quote },
+    SearchResults { query: str, items: Vec<Listing> },
+    Error { message: str },
+}

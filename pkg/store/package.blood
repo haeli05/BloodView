@@ -1,0 +1,12 @@
+Package {
+    name: "store"
+    caps: [.Clock, .Env, .Fs, .Db, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Db, .Stdio]
+    deps: [
+        Dep { name: "market_core" },
+        Dep { name: "chart_core" },
+        Dep { name: "alert_core" },
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Db, .Stdio] },
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
+    ]
+}

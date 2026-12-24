@@ -1,0 +1,53 @@
+namespace market_core
+
+@derive(Eq, Show) pub struct SymbolId { pub source: DataSource, pub exchange: str, pub ticker: str }
+
+fn upper_ascii(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let by: u8 = s.byte(i)
+        let up: u8 = if by >= 97u8 && by <= 122u8 { by - 32u8 } else { by }
+        b.push_byte(up)
+    }
+    try { b.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+pub fn SymbolId.parse(raw: str, default_source: DataSource) -> SymbolId {
+    let t: str = raw.trim()
+    let colon: u64 = 0
+    let found: bool = false
+    for i in 0..t.len() {
+        if t.byte(i) == 58u8 {
+            colon = i
+            found = true
+            break
+        }
+    }
+    if found {
+        let ex: str = upper_ascii(t[0..colon].trim())
+        let tk: str = upper_ascii(t[colon + 1..t.len()].trim())
+        SymbolId { source: DataSource.TradingView, exchange: ex, ticker: tk }
+    } else {
+        SymbolId { source: default_source, exchange: "", ticker: upper_ascii(t) }
+    }
+}
+
+pub fn SymbolId.tv_qualified(s: SymbolId) -> str {
+    if s.exchange.is_empty() {
+        s.ticker.clone()
+    } else {
+        "${s.exchange}:${s.ticker}"
+    }
+}
+
+pub fn SymbolId.display_name(s: SymbolId) -> str {
+    if s.exchange.is_empty() {
+        s.ticker.clone()
+    } else {
+        "${s.exchange}:${s.ticker}"
+    }
+}
+
+pub fn SymbolId.clone_id(s: SymbolId) -> SymbolId {
+    SymbolId { source: s.source, exchange: s.exchange.clone(), ticker: s.ticker.clone() }
+}

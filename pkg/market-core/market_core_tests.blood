@@ -1,0 +1,232 @@
+namespace market_core
+
+test "version_value" {
+    assert version() == "0.1.0"
+}
+
+test "datasource label and parse" {
+    assert DataSource.label(DataSource.TradingView) == "TradingView"
+    assert DataSource.label(DataSource.Binance) == "Binance"
+    assert DataSource.label(DataSource.Yahoo) == "Yahoo"
+    assert DataSource.label(DataSource.Custom) == "Custom"
+    assert DataSource.parse("tradingview") == .Some(DataSource.TradingView)
+    assert DataSource.parse("TradingView") == .Some(DataSource.TradingView)
+    assert DataSource.parse("TV") == .Some(DataSource.TradingView)
+    assert DataSource.parse("tv") == .Some(DataSource.TradingView)
+    assert DataSource.parse("BINANCE") == .Some(DataSource.Binance)
+    assert DataSource.parse("yahoo") == .Some(DataSource.Yahoo)
+    assert DataSource.parse("Custom") == .Some(DataSource.Custom)
+    assert DataSource.parse("coinbase") == .None
+    assert DataSource.parse("") == .None
+}
+
+test "tv credentials" {
+    let c = TvCredentials.empty()
+    assert TvCredentials.is_empty(c)
+    assert !TvCredentials.has_session(c)
+    assert !TvCredentials.has_auth_token(c)
+    let d = TvCredentials { sessionid: "abc", auth_token: "unauthorized_user_token" }
+    assert !TvCredentials.is_empty(d)
+    assert TvCredentials.has_session(d)
+    assert !TvCredentials.has_auth_token(d)
+    let e = TvCredentials { auth_token: "tok" }
+    assert TvCredentials.has_auth_token(e)
+    assert !TvCredentials.has_session(e)
+    let f = TvCredentials.clone_creds(d)
+    assert f.sessionid == "abc"
+    assert f.auth_token == "unauthorized_user_token"
+}
+
+test "tv credentials show redacts secrets" {
+    let c = TvCredentials { sessionid: "secret-session", sessionid_sign: "sign-secret", auth_token: "tok-secret" }
+    let shown: str = std.text.show(c)
+    assert shown.contains("<set>")
+    assert !shown.contains("secret-session")
+    assert !shown.contains("sign-secret")
+    assert !shown.contains("tok-secret")
+    let empty_shown: str = std.text.show(TvCredentials.empty())
+    assert empty_shown.contains("<empty>")
+}
+
+test "timeframe conversions" {
+    assert Timeframe.tv_resolution(Timeframe.M1) == "1"
+    assert Timeframe.tv_resolution(Timeframe.H1) == "60"
+    assert Timeframe.tv_resolution(Timeframe.H2) == "120"
+    assert Timeframe.tv_resolution(Timeframe.H4) == "240"
+    assert Timeframe.tv_resolution(Timeframe.D1) == "1D"
+    assert Timeframe.tv_resolution(Timeframe.W1) == "1W"
+    assert Timeframe.tv_resolution(Timeframe.Mo1) == "1M"
+    assert Timeframe.binance_interval(Timeframe.M1) == "1m"
+    assert Timeframe.binance_interval(Timeframe.H1) == "1h"
+    assert Timeframe.binance_interval(Timeframe.D1) == "1d"
+    assert Timeframe.binance_interval(Timeframe.W1) == "1w"
+    assert Timeframe.binance_interval(Timeframe.Mo1) == "1M"
+    assert Timeframe.yahoo_interval(Timeframe.M1) == "1m"
+    assert Timeframe.yahoo_interval(Timeframe.M3) == "5m"
+    assert Timeframe.yahoo_interval(Timeframe.H4) == "60m"
+    assert Timeframe.yahoo_interval(Timeframe.D1) == "1d"
+    assert Timeframe.yahoo_interval(Timeframe.W1) == "1wk"
+    assert Timeframe.yahoo_interval(Timeframe.Mo1) == "1mo"
+    assert Timeframe.duration_ms(Timeframe.M1) == 60000
+    assert Timeframe.duration_ms(Timeframe.H4) == 14400000
+    assert Timeframe.duration_ms(Timeframe.D1) == 86400000
+    assert Timeframe.duration_ms(Timeframe.W1) == 604800000
+    assert Timeframe.duration_ms(Timeframe.Mo1) == 2592000000
+    assert Timeframe.label(Timeframe.M1) == "1m"
+    assert Timeframe.label(Timeframe.H1) == "1H"
+    assert Timeframe.label(Timeframe.D1) == "1D"
+    assert Timeframe.label(Timeframe.Mo1) == "1M"
+}
+
+test "timeframe parse and all" {
+    assert Timeframe.parse("1m") == .Some(Timeframe.M1)
+    assert Timeframe.parse("3m") == .Some(Timeframe.M3)
+    assert Timeframe.parse("5M") == .None
+    assert Timeframe.parse("15m") == .Some(Timeframe.M15)
+    assert Timeframe.parse("1H") == .Some(Timeframe.H1)
+    assert Timeframe.parse("60") == .Some(Timeframe.H1)
+    assert Timeframe.parse("120") == .Some(Timeframe.H2)
+    assert Timeframe.parse("240") == .Some(Timeframe.H4)
+    assert Timeframe.parse("1D") == .Some(Timeframe.D1)
+    assert Timeframe.parse("d") == .None
+    assert Timeframe.parse("1W") == .Some(Timeframe.W1)
+    assert Timeframe.parse("1M") == .Some(Timeframe.Mo1)
+    assert Timeframe.parse("2h") == .Some(Timeframe.H2)
+    assert Timeframe.parse("4h") == .Some(Timeframe.H4)
+    assert Timeframe.parse("2D") == .None
+    assert Timeframe.parse("0m") == .None
+    assert Timeframe.parse("25h") == .None
+    assert Timeframe.parse("abc") == .None
+    assert Timeframe.parse("") == .None
+    assert Timeframe.parse(" 1m ") == .Some(Timeframe.M1)
+    let all = Timeframe.all()
+    assert all.len() == 11
+    assert all[0] == Timeframe.M1
+    assert all[10] == Timeframe.Mo1
+}
+
+test "symbol parse" {
+    let a = SymbolId.parse("NASDAQ:AAPL", DataSource.Yahoo)
+    assert a.exchange == "NASDAQ"
+    assert a.ticker == "AAPL"
+    assert a.source == DataSource.TradingView
+    let b = SymbolId.parse("binance:btcusdt", DataSource.Yahoo)
+    assert b.exchange == "BINANCE"
+    assert b.ticker == "BTCUSDT"
+    assert b.source == DataSource.TradingView
+    let c = SymbolId.parse("  aapl ", DataSource.Yahoo)
+    assert c.exchange == ""
+    assert c.ticker == "AAPL"
+    assert c.source == DataSource.Yahoo
+    assert SymbolId.tv_qualified(a) == "NASDAQ:AAPL"
+    assert SymbolId.display_name(c) == "AAPL"
+    let d = SymbolId.clone_id(a)
+    assert d == a
+}
+
+test "kline validity" {
+    let good = Kline { open_time_ms: 0, open: 1.0, high: 2.0, low: 0.5, close: 1.5, volume: 10.0, closed: true }
+    assert Kline.is_valid(good)
+    assert !Kline.is_valid(Kline { open: 0.0, ..good })
+    assert !Kline.is_valid(Kline { high: 1.0, low: 2.0, ..good })
+    assert !Kline.is_valid(Kline { volume: -1.0, ..good })
+    assert !Kline.is_valid(Kline { open: 0.0 / 0.0, ..good })
+    assert !Kline.is_valid(Kline { high: 1.0 / 0.0, ..good })
+    assert is_finite_f64(1.5)
+    assert !is_finite_f64(0.0 / 0.0)
+    assert !is_finite_f64(-1.0 / 0.0)
+}
+
+test "merge and sort klines" {
+    let k1 = Kline { open_time_ms: 1000, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0, closed: true }
+    let k2 = Kline { open_time_ms: 2000, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0, closed: true }
+    let k3 = Kline { open_time_ms: 3000, open: 1.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0, closed: true }
+    let bad = Kline { open_time_ms: 4000, open: 0.0, high: 1.0, low: 1.0, close: 1.0, volume: 1.0, closed: true }
+    let dst: Vec<Kline> = [k2]
+    merge_klines(mut dst, [k1, k3])
+    assert dst.len() == 3
+    assert dst[0].open_time_ms == 1000
+    assert dst[1].open_time_ms == 2000
+    assert dst[2].open_time_ms == 3000
+    merge_klines(mut dst, [bad, k2])
+    assert dst.len() == 3
+    let dup = Kline { open_time_ms: 2000, open: 9.0, high: 9.0, low: 9.0, close: 9.0, volume: 9.0, closed: false }
+    merge_klines(mut dst, [dup])
+    assert dst.len() == 3
+    assert dst[1].open == 9.0
+    let unsorted: Vec<Kline> = [k3, k1]
+    sort_klines(mut unsorted)
+    assert unsorted[0].open_time_ms == 1000
+    assert unsorted[1].open_time_ms == 3000
+}
+
+test "quote and listing" {
+    let q = Quote.empty("AAPL")
+    assert q.symbol == "AAPL"
+    assert q.last == 0.0
+    let q2 = Quote { symbol: "AAPL", last: 150.0, bid: 149.0, ask: 151.0, change: 1.0, change_pct: 0.7, volume: 100.0, exchange: "NASDAQ", description: "Apple", currency: "USD", update_mode: "", timestamp_ms: 42 }
+    let q3 = Quote.clone_quote(q2)
+    assert q3.last == 150.0
+    assert q3.timestamp_ms == 42
+    let l = Listing { symbol: "AAPL", exchange: "NASDAQ", description: "Apple", kind: "stock", currency: "USD", source: DataSource.TradingView }
+    assert Listing.tv_qualified(l) == "NASDAQ:AAPL"
+    assert Listing.clone_listing(l).symbol == "AAPL"
+}
+
+test "unix ms to utc" {
+    let epoch = unix_ms_to_utc(0)
+    assert epoch.year == 1970
+    assert epoch.month == 1
+    assert epoch.day == 1
+    assert epoch.hour == 0
+    let pre = unix_ms_to_utc(-1000)
+    assert pre.year == 1969
+    assert pre.month == 12
+    assert pre.day == 31
+    assert pre.hour == 23
+    assert pre.minute == 59
+    assert pre.second == 59
+    let y1900 = unix_ms_to_utc(-2208988800000)
+    assert y1900.year == 1900
+    assert y1900.month == 1
+    assert y1900.day == 1
+    let y2000 = unix_ms_to_utc(951782400000)
+    assert y2000.year == 2000
+    assert y2000.month == 2
+    assert y2000.day == 29
+    let leap = unix_ms_to_utc(1709164800000)
+    assert leap.year == 2024
+    assert leap.month == 2
+    assert leap.day == 29
+    let d2026 = unix_ms_to_utc(1798070400000)
+    assert d2026.year == 2026
+    assert d2026.month == 12
+    assert d2026.day == 24
+}
+
+test "date formatting" {
+    let dt = unix_ms_to_utc(1705322096000)
+    assert format_hhmm(dt) == "12:34"
+    assert format_dd_mon(dt) == "15 Jan"
+    assert format_mon_yyyy(dt) == "Jan 2024"
+    let early = unix_ms_to_utc(0)
+    assert format_hhmm(early) == "00:00"
+    assert format_dd_mon(early) == "01 Jan"
+}
+
+test "format price" {
+    assert format_price(0.0, 2) == "0.00"
+    assert format_price(0.0, 0) == "0"
+    assert format_price(1.5, 2) == "1.50"
+    assert format_price(1234.567, 2) == "1234.57"
+    assert format_price(1234.567, 0) == "1235"
+    assert format_price(-2.5, 2) == "-2.50"
+    assert format_price(-0.004, 2) == "-0.00"
+    assert format_price(9.99, 1) == "10.0"
+    assert format_price(1.0, 4) == "1.0000"
+    assert format_price(1.0, 8) == "1.00000000"
+    assert format_price(0.0 / 0.0, 2) == "--"
+    assert format_price(1.0 / 0.0, 2) == "--"
+    assert format_price(-1.0 / 0.0, 2) == "--"
+    assert format_price(1.23456789, 9) == "1.23456789"
+}

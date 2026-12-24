@@ -1,0 +1,25 @@
+namespace market_core
+
+pub struct Quote { pub symbol: str, pub last: f64, pub bid: f64, pub ask: f64, pub change: f64, pub change_pct: f64, pub volume: f64, pub exchange: str, pub description: str, pub currency: str, pub update_mode: str, pub timestamp_ms: i64 }
+
+pub fn Quote.empty(symbol: str) -> Quote {
+    Quote { symbol: symbol.clone(), last: 0.0, bid: 0.0, ask: 0.0, change: 0.0, change_pct: 0.0, volume: 0.0, exchange: "", description: "", currency: "", update_mode: "", timestamp_ms: 0 }
+}
+
+pub fn Quote.clone_quote(q: Quote) -> Quote {
+    Quote { symbol: q.symbol.clone(), last: q.last, bid: q.bid, ask: q.ask, change: q.change, change_pct: q.change_pct, volume: q.volume, exchange: q.exchange.clone(), description: q.description.clone(), currency: q.currency.clone(), update_mode: q.update_mode.clone(), timestamp_ms: q.timestamp_ms }
+}
+
+pub struct Listing { pub symbol: str, pub exchange: str, pub description: str, pub kind: str, pub currency: str, pub source: DataSource }
+
+pub fn Listing.tv_qualified(l: Listing) -> str {
+    if l.exchange.is_empty() {
+        l.symbol.clone()
+    } else {
+        "${l.exchange}:${l.symbol}"
+    }
+}
+
+pub fn Listing.clone_listing(l: Listing) -> Listing {
+    Listing { symbol: l.symbol.clone(), exchange: l.exchange.clone(), description: l.description.clone(), kind: l.kind.clone(), currency: l.currency.clone(), source: l.source }
+}

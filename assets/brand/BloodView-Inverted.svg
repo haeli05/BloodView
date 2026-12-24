@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" role="img" aria-labelledby="title">
+  <title id="title">BloodView</title>
+  <rect width="1254" height="1254" fill="#B80F16"/>
+  <g fill="#FFFFFF" transform="translate(627 627) scale(1.18) translate(-643 -648)">
+    <path fill-rule="evenodd" d="M212 454H516C600 454 646 496 646 558C646 602 618 632 574 644C620 656 648 690 634 736L594 812C579 834 554 842 518 842H272V604H494C526 604 544 592 544 574C544 556 526 544 494 544H212Z M386 680H498C530 680 546 696 546 720C546 744 528 760 494 760H386Z"/>
+    <path d="M597 841C638 760 688 655 735 580 760 616 784 667 802 706L934 454H1073L863 841Z"/>
+  </g>
+</svg>
