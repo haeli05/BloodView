@@ -1,3 +1,102 @@
 namespace market
 
 pub fn version() -> str { "0.1.0" }
+
+pub enum HubCommand {
+    SetTvCredentials(market_core.TvCredentials),
+    SubscribeChart { pane_id: u64, source: market_core.DataSource, symbol: str, tf: market_core.Timeframe, bars: u64 },
+    RequestMoreHistory { pane_id: u64, source: market_core.DataSource, extra_bars: u64 },
+    WatchSymbols { symbols: Vec<str> },
+    Search { source: market_core.DataSource, query: str },
+    Reconnect,
+    Shutdown,
+}
+
+priv fn run_tv_worker_fork(tv_cmd_ch: std.sync.Channel<tradingview.TvCommand>, tv_evt_tx: std.sync.Sink<market_core.MarketEvent>, creds: market_core.TvCredentials) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client } {
+    tradingview.run_tv_worker(tv_cmd_ch, tv_evt_tx, creds)
+}
+
+priv fn send_tv_cmd(s: std.sync.Sink<tradingview.TvCommand>, move cmd: tradingview.TvCommand) {
+    let _ = s.try_send(move cmd)
+}
+
+priv fn emit_event(s: std.sync.Sink<market_core.MarketEvent>, move ev: market_core.MarketEvent) {
+    let _ = s.try_send(move ev)
+}
+
+pub fn run_market_hub(cmd_rx: std.sync.Channel<HubCommand>, event_tx: std.sync.Sink<market_core.MarketEvent>, initial_creds: market_core.TvCredentials) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client } {
+    let tv_cmd_ch: std.sync.Channel<tradingview.TvCommand> = std.sync.Channel.unbounded<tradingview.TvCommand>()
+    let tv_sink: std.sync.Sink<tradingview.TvCommand> = tv_cmd_ch.sink()
+    let tv_evt_tx: std.sync.Sink<market_core.MarketEvent> = std.sync.Sink.share(event_tx)
+    scope {
+        let t: std.tasks.Task<(), std.tasks.NoError> = fork { run_tv_worker_fork(tv_cmd_ch, tv_evt_tx, initial_creds) }
+        let shutdown_requested: bool = false
+        while true {
+            match cmd_rx.recv_timeout(100_000_000u64) {
+                .Ok(cmd) => {
+                    match cmd {
+                        .SetTvCredentials(c) => send_tv_cmd(tv_sink, move tradingview.TvCommand.SetCredentials(c)),
+                        .SubscribeChart { pane_id, source, symbol, tf, bars } => {
+                            match source {
+                                .TradingView => send_tv_cmd(tv_sink, move tradingview.TvCommand.SubscribeChart { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: bars }),
+                                .Binance => {
+                                    let fetched: Option<Vec<market_core.Kline>> = try {
+                                        .Some(fetch_binance_klines(symbol, tf, bars)?)
+                                    } catch {
+                                        e => .None,
+                                    }
+                                    match fetched {
+                                        .Some(fetched_bars) => emit_event(event_tx, move market_core.MarketEvent.Snapshot { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: move fetched_bars }),
+                                        .None => emit_event(event_tx, move market_core.MarketEvent.Error { message: "Binance klines failed" }),
+                                    }
+                                }
+                                .Yahoo => {
+                                    let fetched: Option<Vec<market_core.Kline>> = try {
+                                        .Some(fetch_yahoo_klines(symbol, tf)?)
+                                    } catch {
+                                        e => .None,
+                                    }
+                                    match fetched {
+                                        .Some(fetched_bars) => emit_event(event_tx, move market_core.MarketEvent.Snapshot { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: move fetched_bars }),
+                                        .None => emit_event(event_tx, move market_core.MarketEvent.Error { message: "Yahoo klines failed" }),
+                                    }
+                                }
+                                .Custom => emit_event(event_tx, move market_core.MarketEvent.Error { message: "Custom source not yet loaded" }),
+                            }
+                        }
+                        .RequestMoreHistory { pane_id, source, extra_bars } => {
+                            match source {
+                                .TradingView => send_tv_cmd(tv_sink, move tradingview.TvCommand.RequestMoreHistory { pane_id: pane_id, extra_bars: extra_bars }),
+                                _ => (),
+                            }
+                        }
+                        .WatchSymbols { symbols } => send_tv_cmd(tv_sink, move tradingview.TvCommand.WatchSymbols { symbols: move symbols }),
+                        .Search { source, query } => send_tv_cmd(tv_sink, move tradingview.TvCommand.Search { query: query.clone() }),
+                        .Reconnect => send_tv_cmd(tv_sink, move tradingview.TvCommand.Reconnect),
+                        .Shutdown => {
+                            send_tv_cmd(tv_sink, move tradingview.TvCommand.Shutdown)
+                            shutdown_requested = true
+                        }
+                    }
+                    if shutdown_requested {
+                        break
+                    }
+                }
+                .Err(e) => {
+                    match e {
+                        .Closed => break,
+                        .Timeout => (),
+                    }
+                }
+            }
+        }
+        std.tasks.Task.join_ok(move t)
+        std.sync.Channel.release(move tv_cmd_ch)
+    }
+    std.sync.Sink.release(move tv_sink)
+    std.sync.Sink.release(move tv_evt_tx)
+}
+
+pub fn drain_events(event_rx: std.sync.Channel<market_core.MarketEvent>, mut out: Vec<market_core.MarketEvent>) -> u64 {
+    event_rx.drain(mut out)
+}

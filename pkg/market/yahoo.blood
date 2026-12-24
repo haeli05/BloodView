@@ -1,0 +1,240 @@
+namespace market
+
+pub const YAHOO_CHART_BASE: str = "https://query1.finance.yahoo.com/v8/finance/chart"
+
+pub fn normalize_yahoo_symbol(raw: str) -> str {
+    let t: str = raw.trim()
+    let colon: u64 = 0
+    let found: bool = false
+    for i in 0..t.len() {
+        if t.byte(i) == 58u8 {
+            colon = i
+            found = true
+            break
+        }
+    }
+    let rest: str = if found {
+        t[colon + 1..t.len()].trim()
+    } else {
+        t
+    }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..rest.len() {
+        let by: u8 = rest.byte(i)
+        let up: u8 = if by >= 97u8 && by <= 122u8 { by - 32u8 } else { by }
+        b.push_byte(up)
+    }
+    try {
+        b.to_str()?
+    } catch {
+        std.Malformed { .. } => "",
+    }
+}
+
+pub fn yahoo_range_for(tf: market_core.Timeframe) -> str {
+    match tf {
+        .M1 => "5d",
+        .M3 => "5d",
+        .M5 => "5d",
+        .M15 => "1mo",
+        .M30 => "1mo",
+        .H1 => "6mo",
+        .H2 => "6mo",
+        .H4 => "6mo",
+        .D1 => "2y",
+        .W1 => "5y",
+        .Mo1 => "max",
+    }
+}
+
+priv fn yah_j_num_f64(v: std.json.Value) -> Option<f64> {
+    match v.as_f64() {
+        .Some(n) => .Some(n),
+        .None => match v.as_i64() {
+            .Some(n) => .Some(n.to_f64()),
+            .None => match v.as_u64() {
+                .Some(n) => .Some(n.to_f64()),
+                .None => .None,
+            },
+        },
+    }
+}
+
+priv fn yah_j_num_i64(v: std.json.Value) -> Option<i64> {
+    match v.as_i64() {
+        .Some(n) => .Some(n),
+        .None => match v.as_u64() {
+            .Some(n) => .Some(n.to_i64()),
+            .None => match v.as_f64() {
+                .Some(n) => .Some(n.to_i64()),
+                .None => .None,
+            },
+        },
+    }
+}
+
+priv fn yah_quote_field_at(quote: std.json.Value, key: str, idx: u64) -> Option<f64> {
+    match quote.get_view(key) {
+        .Some(arr) => {
+            if !arr.is_array() {
+                return .None
+            }
+            match arr.at_view(idx) {
+                .Some(v) => yah_j_num_f64(v),
+                .None => .None,
+            }
+        }
+        .None => .None,
+    }
+}
+
+pub fn parse_yahoo_chart(json_text: str) -> Vec<market_core.Kline> fails { market_core.ProviderError } {
+    let value: std.json.Value = try {
+        std.json.decode<std.json.Value>(json_text)?
+    } catch {
+        e => fail .Protocol { detail: "invalid Yahoo chart JSON" },
+    }
+    let chart: std.json.Value = match value.get_view("chart") {
+        .Some(v) => v.to_owned(),
+        .None => fail .Protocol { detail: "missing chart" },
+    }
+    if !chart.is_object() {
+        fail .Protocol { detail: "chart is not an object" }
+    }
+    match chart.get_view("error") {
+        .Some(e) => {
+            if !e.is_null() {
+                fail .Protocol { detail: "Yahoo chart error" }
+            }
+        }
+        .None => (),
+    }
+    let result: std.json.Value = match chart.get_view("result") {
+        .Some(v) => v.to_owned(),
+        .None => fail .Protocol { detail: "missing result" },
+    }
+    if !result.is_array() || result.len() == 0 {
+        fail .Protocol { detail: "missing result" }
+    }
+    let first: std.json.Value = match result.at_view(0) {
+        .Some(v) => v.to_owned(),
+        .None => fail .Protocol { detail: "missing result" },
+    }
+    if !first.is_object() {
+        fail .Protocol { detail: "result is not an object" }
+    }
+    let timestamps: std.json.Value = match first.get_view("timestamp") {
+        .Some(v) => v.to_owned(),
+        .None => fail .Protocol { detail: "missing timestamp" },
+    }
+    if !timestamps.is_array() {
+        fail .Protocol { detail: "timestamp is not an array" }
+    }
+    let indicators: std.json.Value = match first.get_view("indicators") {
+        .Some(v) => v.to_owned(),
+        .None => fail .Protocol { detail: "missing indicators" },
+    }
+    if !indicators.is_object() {
+        fail .Protocol { detail: "indicators is not an object" }
+    }
+    let quote_arr: std.json.Value = match indicators.get_view("quote") {
+        .Some(v) => v.to_owned(),
+        .None => fail .Protocol { detail: "missing quote" },
+    }
+    if !quote_arr.is_array() || quote_arr.len() == 0 {
+        fail .Protocol { detail: "missing quote" }
+    }
+    let quote: std.json.Value = match quote_arr.at_view(0) {
+        .Some(v) => v.to_owned(),
+        .None => fail .Protocol { detail: "missing quote" },
+    }
+    if !quote.is_object() {
+        fail .Protocol { detail: "quote is not an object" }
+    }
+    let bars: Vec<market_core.Kline> = []
+    for i in 0..timestamps.len() {
+        let ts_opt: Option<i64> = match timestamps.at_view(i) {
+            .Some(v) => yah_j_num_i64(v),
+            .None => .None,
+        }
+        let open_opt: Option<f64> = yah_quote_field_at(quote, "open", i)
+        let high_opt: Option<f64> = yah_quote_field_at(quote, "high", i)
+        let low_opt: Option<f64> = yah_quote_field_at(quote, "low", i)
+        let close_opt: Option<f64> = yah_quote_field_at(quote, "close", i)
+        let volume_opt: Option<f64> = yah_quote_field_at(quote, "volume", i)
+        if ts_opt.is_none() || open_opt.is_none() || high_opt.is_none() || low_opt.is_none() || close_opt.is_none() || volume_opt.is_none() {
+            continue
+        }
+        let ts_sec: i64 = match ts_opt {
+            .Some(v) => v,
+            .None => continue,
+        }
+        let open: f64 = match open_opt {
+            .Some(v) => v,
+            .None => continue,
+        }
+        let high: f64 = match high_opt {
+            .Some(v) => v,
+            .None => continue,
+        }
+        let low: f64 = match low_opt {
+            .Some(v) => v,
+            .None => continue,
+        }
+        let close: f64 = match close_opt {
+            .Some(v) => v,
+            .None => continue,
+        }
+        let volume: f64 = match volume_opt {
+            .Some(v) => v,
+            .None => continue,
+        }
+        let k: market_core.Kline = market_core.Kline {
+            open_time_ms: ts_sec * 1000,
+            open: open,
+            high: high,
+            low: low,
+            close: close,
+            volume: volume,
+            closed: true,
+        }
+        if market_core.Kline.is_valid(k) {
+            bars.push(k)
+        }
+    }
+    market_core.sort_klines(mut bars)
+    bars
+}
+
+pub fn fetch_yahoo_klines(symbol: str, tf: market_core.Timeframe) -> Vec<market_core.Kline> needs { http.Client } fails { market_core.ProviderError } {
+    let sym: str = normalize_yahoo_symbol(symbol)
+    if sym.is_empty() {
+        fail .Network { detail: "empty Yahoo symbol" }
+    }
+    let url: str = YAHOO_CHART_BASE
+    url.push("/")
+    url.push(sym)
+    url.push("?interval=")
+    url.push(market_core.Timeframe.yahoo_interval(tf))
+    url.push("&range=")
+    url.push(yahoo_range_for(tf))
+    let req: http.ClientRequest = try {
+        http.ClientRequest.get(url).with_header("User-Agent", tradingview.TV_USER_AGENT)?
+    } catch {
+        e => fail .Network { detail: "invalid HTTP header" },
+    }
+    let resp: http.ClientResponse = try {
+        http.Client.execute(req)?
+    } catch {
+        e => fail .Network { detail: "Yahoo chart request failed" },
+    }
+    if !resp.is_ok() {
+        fail .Network { detail: "Yahoo chart request failed" }
+    }
+    let body: str = try {
+        resp.text()?
+    } catch {
+        e => fail .Network { detail: "Yahoo chart response decode failed" },
+    }
+    parse_yahoo_chart(body)?
+}

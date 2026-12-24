@@ -1,0 +1,289 @@
+namespace market
+
+pub const BINANCE_KLINES_BASE: str = "https://api.binance.com/api/v3/klines"
+pub const BINANCE_WS_BASE: str = "wss://stream.binance.com:9443/ws"
+
+priv fn bin_prefix_is_binance(t: str) -> bool {
+    if t.len() < 8 {
+        return false
+    }
+    let b0: u64 = t.byte(0).to_u64()
+    let b1: u64 = t.byte(1).to_u64()
+    let b2: u64 = t.byte(2).to_u64()
+    let b3: u64 = t.byte(3).to_u64()
+    let b4: u64 = t.byte(4).to_u64()
+    let b5: u64 = t.byte(5).to_u64()
+    let b6: u64 = t.byte(6).to_u64()
+    let b7: u64 = t.byte(7).to_u64()
+    (b0 == 66 || b0 == 98) && (b1 == 73 || b1 == 105) && (b2 == 78 || b2 == 110) && (b3 == 65 || b3 == 97) && (b4 == 78 || b4 == 110) && (b5 == 67 || b5 == 99) && (b6 == 69 || b6 == 101) && b7 == 58
+}
+
+pub fn normalize_binance_symbol(raw: str) -> str {
+    let t: str = raw.trim()
+    let rest: str = if bin_prefix_is_binance(t) {
+        t[8..t.len()].trim()
+    } else {
+        t
+    }
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    for i in 0..rest.len() {
+        let by: u8 = rest.byte(i)
+        if by == 47u8 || by == 45u8 {
+            continue
+        }
+        let up: u8 = if by >= 97u8 && by <= 122u8 { by - 32u8 } else { by }
+        b.push_byte(up)
+    }
+    try {
+        b.to_str()?
+    } catch {
+        std.Malformed { .. } => "",
+    }
+}
+
+priv fn bin_j_num_f64(v: std.json.Value) -> Option<f64> {
+    match v.as_f64() {
+        .Some(n) => .Some(n),
+        .None => match v.as_i64() {
+            .Some(n) => .Some(n.to_f64()),
+            .None => match v.as_u64() {
+                .Some(n) => .Some(n.to_f64()),
+                .None => .None,
+            },
+        },
+    }
+}
+
+priv fn bin_j_num_i64(v: std.json.Value) -> Option<i64> {
+    match v.as_i64() {
+        .Some(n) => .Some(n),
+        .None => match v.as_u64() {
+            .Some(n) => .Some(n.to_i64()),
+            .None => match v.as_f64() {
+                .Some(n) => .Some(n.to_i64()),
+                .None => .None,
+            },
+        },
+    }
+}
+
+priv fn bin_str_to_f64(s: str) -> Option<f64> {
+    try {
+        .Some(std.num.parse_f64(s)?)
+    } catch {
+        e => .None,
+    }
+}
+
+priv fn bin_value_to_f64(v: std.json.Value) -> Option<f64> {
+    match v.as_str() {
+        .Some(s) => bin_str_to_f64(s),
+        .None => bin_j_num_f64(v),
+    }
+}
+
+priv fn bin_row_to_kline(row: std.json.Value) -> Option<market_core.Kline> {
+    if row.len() < 6 {
+        return .None
+    }
+    let open_time_ms: i64 = match row.at_view(0) {
+        .Some(v) => match bin_j_num_i64(v) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let open: f64 = match row.at_view(1) {
+        .Some(v) => match bin_value_to_f64(v) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let high: f64 = match row.at_view(2) {
+        .Some(v) => match bin_value_to_f64(v) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let low: f64 = match row.at_view(3) {
+        .Some(v) => match bin_value_to_f64(v) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let close: f64 = match row.at_view(4) {
+        .Some(v) => match bin_value_to_f64(v) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let volume: f64 = match row.at_view(5) {
+        .Some(v) => match bin_value_to_f64(v) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    let k: market_core.Kline = market_core.Kline {
+        open_time_ms: open_time_ms,
+        open: open,
+        high: high,
+        low: low,
+        close: close,
+        volume: volume,
+        closed: true,
+    }
+    if market_core.Kline.is_valid(k) {
+        .Some(k)
+    } else {
+        .None
+    }
+}
+
+pub fn parse_binance_klines(json_text: str) -> Vec<market_core.Kline> fails { market_core.ProviderError } {
+    let value: std.json.Value = try {
+        std.json.decode<std.json.Value>(json_text)?
+    } catch {
+        e => fail .Protocol { detail: "invalid Binance klines JSON" },
+    }
+    if !value.is_array() {
+        fail .Protocol { detail: "Binance klines response is not an array" }
+    }
+    let bars: Vec<market_core.Kline> = []
+    for i in 0..value.len() {
+        match value.at_view(i) {
+            .Some(row) => match bin_row_to_kline(row) {
+                .Some(bar) => bars.push(bar),
+                .None => (),
+            },
+            .None => (),
+        }
+    }
+    market_core.sort_klines(mut bars)
+    bars
+}
+
+priv fn bin_k_get_i64(k: std.json.Value, key: str) -> Option<i64> {
+    match k.get_view(key) {
+        .Some(v) => bin_j_num_i64(v),
+        .None => .None,
+    }
+}
+
+priv fn bin_k_get_f64(k: std.json.Value, key: str) -> Option<f64> {
+    match k.get_view(key) {
+        .Some(v) => bin_value_to_f64(v),
+        .None => .None,
+    }
+}
+
+pub fn parse_binance_ws_kline(json_text: str) -> Option<market_core.Kline> {
+    let value: std.json.Value = try {
+        std.json.decode<std.json.Value>(json_text)?
+    } catch {
+        e => return .None,
+    }
+    let is_kline: bool = match value.get_view("e") {
+        .Some(ev) => match ev.as_str() {
+            .Some(s) => s == "kline",
+            .None => false,
+        },
+        .None => false,
+    }
+    if !is_kline {
+        return .None
+    }
+    let k: std.json.Value = match value.get_view("k") {
+        .Some(v) => v.to_owned(),
+        .None => return .None,
+    }
+    if !k.is_object() {
+        return .None
+    }
+    let open_time_ms: i64 = match bin_k_get_i64(k, "t") {
+        .Some(n) => n,
+        .None => return .None,
+    }
+    let open: f64 = match bin_k_get_f64(k, "o") {
+        .Some(n) => n,
+        .None => return .None,
+    }
+    let high: f64 = match bin_k_get_f64(k, "h") {
+        .Some(n) => n,
+        .None => return .None,
+    }
+    let low: f64 = match bin_k_get_f64(k, "l") {
+        .Some(n) => n,
+        .None => return .None,
+    }
+    let close: f64 = match bin_k_get_f64(k, "c") {
+        .Some(n) => n,
+        .None => return .None,
+    }
+    let volume: f64 = match bin_k_get_f64(k, "v") {
+        .Some(n) => n,
+        .None => return .None,
+    }
+    let closed: bool = match k.get_view("x") {
+        .Some(v) => match v.as_bool() {
+            .Some(b) => b,
+            .None => false,
+        },
+        .None => false,
+    }
+    let kl: market_core.Kline = market_core.Kline {
+        open_time_ms: open_time_ms,
+        open: open,
+        high: high,
+        low: low,
+        close: close,
+        volume: volume,
+        closed: closed,
+    }
+    if market_core.Kline.is_valid(kl) {
+        .Some(kl)
+    } else {
+        .None
+    }
+}
+
+pub fn fetch_binance_klines(symbol: str, tf: market_core.Timeframe, limit: u64) -> Vec<market_core.Kline> needs { http.Client } fails { market_core.ProviderError } {
+    let clamped: u64 = if limit == 0 {
+        1
+    } else if limit > 1000 {
+        1000
+    } else {
+        limit
+    }
+    let sym: str = normalize_binance_symbol(symbol)
+    let url: str = BINANCE_KLINES_BASE
+    url.push("?symbol=")
+    url.push(sym)
+    url.push("&interval=")
+    url.push(market_core.Timeframe.binance_interval(tf))
+    url.push("&limit=")
+    std.text.push_u64(mut url, clamped)
+    let req: http.ClientRequest = try {
+        http.ClientRequest.get(url).with_header("User-Agent", tradingview.TV_USER_AGENT)?
+    } catch {
+        e => fail .Network { detail: "invalid HTTP header" },
+    }
+    let resp: http.ClientResponse = try {
+        http.Client.execute(req)?
+    } catch {
+        e => fail .Network { detail: "Binance klines request failed" },
+    }
+    if !resp.is_ok() {
+        fail .Network { detail: "Binance klines request failed" }
+    }
+    let body: str = try {
+        resp.text()?
+    } catch {
+        e => fail .Network { detail: "Binance klines response decode failed" },
+    }
+    parse_binance_klines(body)?
+}

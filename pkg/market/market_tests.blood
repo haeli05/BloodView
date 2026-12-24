@@ -1,0 +1,163 @@
+namespace market
+
+test "version is 0.1.0" {
+    assert version() == "0.1.0"
+}
+
+test "normalize_binance_symbol strips prefix and uppercases" {
+    assert normalize_binance_symbol("BINANCE:BTCUSDT") == "BTCUSDT"
+    assert normalize_binance_symbol("binance:btcusdt") == "BTCUSDT"
+    assert normalize_binance_symbol("btcusdt") == "BTCUSDT"
+    assert normalize_binance_symbol("  BTCUSDT  ") == "BTCUSDT"
+    assert normalize_binance_symbol("BINANCE:btc/usdt") == "BTCUSDT"
+}
+
+test "normalize_binance_symbol strips separators" {
+    assert normalize_binance_symbol("btc/usdt") == "BTCUSDT"
+    assert normalize_binance_symbol("BTC-USDT") == "BTCUSDT"
+    assert normalize_binance_symbol("eth-usdt") == "ETHUSDT"
+}
+
+test "parse_binance_klines valid multi-bar sorted" {
+    let bars: Vec<market_core.Kline> = parse_binance_klines("[[1700000060000, \"200\", \"210\", \"190\", \"205\", \"1.5\"], [1700000000000, \"100\", \"110\", \"90\", \"105\", \"2.5\"]]")?
+    assert bars.len() == 2
+    assert bars[0].open_time_ms == 1700000000000
+    assert bars[0].open == 100.0
+    assert bars[0].close == 105.0
+    assert bars[1].open_time_ms == 1700000060000
+    assert bars[1].high == 210.0
+}
+
+test "parse_binance_klines skips invalid and zero rows" {
+    let bars: Vec<market_core.Kline> = parse_binance_klines("[[1700000000000, \"0\", \"0\", \"0\", \"0\", \"0\"], [1700000060000, \"100\", \"110\", \"90\", \"105\", \"2\"], [1700000120000, \"not-a-number\", \"110\", \"90\", \"105\", \"2\"], [1700000180000, \"50\", \"40\", \"60\", \"55\", \"1\"], [1700000240000, \"10\", \"20\", \"5\", \"15\", \"3\", \"extra\"]]")?
+    assert bars.len() == 2
+    assert bars[0].open_time_ms == 1700000060000
+    assert bars[1].open_time_ms == 1700000240000
+}
+
+test "parse_binance_klines malformed json fails" {
+    let ok: bool = try {
+        parse_binance_klines("not json")?
+        true
+    } catch {
+        e => false,
+    }
+    assert !ok
+    let ok2: bool = try {
+        parse_binance_klines("{\"not\": \"array\"}")?
+        true
+    } catch {
+        e => false,
+    }
+    assert !ok2
+}
+
+test "parse_binance_ws_kline forming" {
+    match parse_binance_ws_kline("{\"e\":\"kline\",\"k\":{\"t\":1700000000000,\"o\":\"100\",\"h\":\"110\",\"l\":\"90\",\"c\":\"105\",\"v\":\"2.5\",\"x\":false}}") {
+        .Some(k) => {
+            assert k.open_time_ms == 1700000000000
+            assert k.open == 100.0
+            assert k.high == 110.0
+            assert k.low == 90.0
+            assert k.close == 105.0
+            assert k.volume == 2.5
+            assert !k.closed
+        }
+        .None => assert false,
+    }
+}
+
+test "parse_binance_ws_kline closed" {
+    match parse_binance_ws_kline("{\"e\":\"kline\",\"k\":{\"t\":1700000000000,\"o\":\"100\",\"h\":\"110\",\"l\":\"90\",\"c\":\"105\",\"v\":\"2.5\",\"x\":true}}") {
+        .Some(k) => {
+            assert k.closed
+            assert k.open_time_ms == 1700000000000
+        }
+        .None => assert false,
+    }
+}
+
+test "parse_binance_ws_kline non-kline is none" {
+    match parse_binance_ws_kline("{\"e\":\"24hrTicker\",\"s\":\"BTCUSDT\"}") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+    match parse_binance_ws_kline("not json") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+}
+
+test "normalize_yahoo_symbol strips prefix and uppercases" {
+    assert normalize_yahoo_symbol("NASDAQ:AAPL") == "AAPL"
+    assert normalize_yahoo_symbol("aapl") == "AAPL"
+    assert normalize_yahoo_symbol("  msft  ") == "MSFT"
+    assert normalize_yahoo_symbol("NYSE:brk-b") == "BRK-B"
+}
+
+test "yahoo_range_for mapping" {
+    assert yahoo_range_for(market_core.Timeframe.M1) == "5d"
+    assert yahoo_range_for(market_core.Timeframe.M3) == "5d"
+    assert yahoo_range_for(market_core.Timeframe.M5) == "5d"
+    assert yahoo_range_for(market_core.Timeframe.M15) == "1mo"
+    assert yahoo_range_for(market_core.Timeframe.M30) == "1mo"
+    assert yahoo_range_for(market_core.Timeframe.H1) == "6mo"
+    assert yahoo_range_for(market_core.Timeframe.H2) == "6mo"
+    assert yahoo_range_for(market_core.Timeframe.H4) == "6mo"
+    assert yahoo_range_for(market_core.Timeframe.D1) == "2y"
+    assert yahoo_range_for(market_core.Timeframe.W1) == "5y"
+    assert yahoo_range_for(market_core.Timeframe.Mo1) == "max"
+}
+
+test "parse_yahoo_chart valid with null bar skipped" {
+    let bars: Vec<market_core.Kline> = parse_yahoo_chart("{\"chart\":{\"result\":[{\"timestamp\":[1700000000,null,1700003600],\"indicators\":{\"quote\":[{\"open\":[100.0,null,200.0],\"high\":[110.0,null,210.0],\"low\":[90.0,null,190.0],\"close\":[105.0,null,205.0],\"volume\":[10,null,20]}]}}],\"error\":null}}")?
+    assert bars.len() == 2
+    assert bars[0].open_time_ms == 1700000000000
+    assert bars[0].open == 100.0
+    assert bars[1].open_time_ms == 1700003600000
+    assert bars[1].close == 205.0
+    assert bars[1].volume == 20.0
+}
+
+test "parse_yahoo_chart error and missing result fail" {
+    let ok: bool = try {
+        parse_yahoo_chart("{\"chart\":{\"result\":null,\"error\":{\"code\":\"Not Found\",\"description\":\"No data\"}}}")?
+        true
+    } catch {
+        e => false,
+    }
+    assert !ok
+    let ok2: bool = try {
+        parse_yahoo_chart("{\"chart\":{\"result\":[],\"error\":null}}")?
+        true
+    } catch {
+        e => false,
+    }
+    assert !ok2
+    let ok3: bool = try {
+        parse_yahoo_chart("not json")?
+        true
+    } catch {
+        e => false,
+    }
+    assert !ok3
+}
+
+test "drain_events preserves order and count" {
+    let ch: std.sync.Channel<market_core.MarketEvent> = std.sync.Channel.unbounded<market_core.MarketEvent>()
+    let _ = ch.try_send(move market_core.MarketEvent.Error { message: "first" })
+    let _ = ch.try_send(move market_core.MarketEvent.Error { message: "second" })
+    let out: Vec<market_core.MarketEvent> = []
+    let n: u64 = drain_events(ch, mut out)
+    assert n == 2
+    assert out.len() == 2
+    match out[0] {
+        .Error { message } => assert message == "first",
+        _ => assert false,
+    }
+    match out[1] {
+        .Error { message } => assert message == "second",
+        _ => assert false,
+    }
+    std.sync.Channel.release(move ch)
+}
