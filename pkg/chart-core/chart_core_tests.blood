@@ -1,0 +1,301 @@
+namespace chart_core
+
+fn mk(t: i64, o: f64, h: f64, l: f64, c: f64, v: f64, closed: bool) -> market_core.Kline {
+    market_core.Kline { open_time_ms: t, open: o, high: h, low: l, close: c, volume: v, closed: closed }
+}
+
+test "version_value" {
+    assert version() == "0.1.0"
+}
+
+test "bar_to_x rightmost and roundtrip" {
+    let vp = Viewport.default()
+    assert Viewport.bar_to_x(vp, 9, 10, 800.0) == 745.0
+    assert Viewport.bar_to_x(vp, 0, 10, 800.0) == 655.0
+    let i: u64 = 0
+    while i < 10 {
+        let x: f32 = Viewport.bar_to_x(vp, i, 10, 800.0)
+        let back: f64 = Viewport.x_to_bar_f64(vp, x, 10, 800.0)
+        assert (back - i.to_f64()).abs() < 1e-6
+        i += 1
+    }
+    let mid: f64 = Viewport.x_to_bar_f64(vp, 700.0, 10, 800.0)
+    assert (mid - 4.5).abs() < 1e-6
+}
+
+test "price_to_y linear roundtrip" {
+    let vp = Viewport.default()
+    assert Viewport.price_to_y(vp, 100.0, 400.0) == 0.0
+    assert Viewport.price_to_y(vp, 0.0, 400.0) == 400.0
+    assert Viewport.price_to_y(vp, 50.0, 400.0) == 200.0
+    assert Viewport.y_to_price(vp, 0.0, 400.0) == 100.0
+    assert Viewport.y_to_price(vp, 400.0, 400.0) == 0.0
+    assert (Viewport.y_to_price(vp, 200.0, 400.0) - 50.0).abs() < 1e-4
+    let prices: [f64; 5] = [10.0, 25.5, 50.0, 75.0, 99.0]
+    let k: u64 = 0
+    while k < 5 {
+        let y: f32 = Viewport.price_to_y(vp, prices[k], 400.0)
+        let back: f64 = Viewport.y_to_price(vp, y, 400.0)
+        assert (back - prices[k]).abs() < 1e-4
+        k += 1
+    }
+}
+
+test "price_to_y log roundtrip and fallback" {
+    let vp = Viewport { bar_width_px: 10.0, right_offset_bars: 5.0, price_min: 1.0, price_max: 100.0, auto_scale: true, log_scale: true }
+    assert Viewport.price_to_y(vp, 100.0, 400.0) == 0.0
+    assert Viewport.price_to_y(vp, 1.0, 400.0) == 400.0
+    assert (Viewport.price_to_y(vp, 10.0, 400.0) - 200.0).abs() < 1e-4
+    let prices: [f64; 4] = [2.0, 10.0, 25.0, 90.0]
+    let k: u64 = 0
+    while k < 4 {
+        let y: f32 = Viewport.price_to_y(vp, prices[k], 400.0)
+        let back: f64 = Viewport.y_to_price(vp, y, 400.0)
+        assert (back - prices[k]).abs() < 1e-4
+        k += 1
+    }
+    let bad: f32 = Viewport.price_to_y(vp, 0.0, 400.0)
+    assert bad >= 0.0 && bad <= 400.0
+    let bad2: f32 = Viewport.price_to_y(vp, -5.0, 400.0)
+    assert bad2 >= 0.0 && bad2 <= 400.0
+    let degen = Viewport { bar_width_px: 10.0, right_offset_bars: 5.0, price_min: 50.0, price_max: 50.0, auto_scale: true, log_scale: false }
+    assert Viewport.price_to_y(degen, 50.0, 400.0) == 200.0
+    assert Viewport.y_to_price(degen, 100.0, 400.0) == 50.0
+}
+
+test "visible_range" {
+    let vp = Viewport.default()
+    let r = Viewport.visible_range(vp, 100, 800.0)
+    assert r.0 == 25 && r.1 == 100
+    assert Viewport.visible_range(vp, 0, 800.0) == (0, 0)
+    assert Viewport.visible_range(vp, 10, 0.0) == (0, 0)
+    let r2 = Viewport.visible_range(vp, 10, 800.0)
+    assert r2.0 <= r2.1 && r2.1 <= 10
+}
+
+test "fit_y padding and flat" {
+    let vp = Viewport.default()
+    let v1 = vp
+    Viewport.fit_y(mut v1, [mk(0, 100.0, 110.0, 90.0, 100.0, 1.0, true)], 800.0)
+    assert v1.price_min < 90.0 && v1.price_max > 110.0
+    assert (v1.price_min - 88.8).abs() < 0.01
+    assert (v1.price_max - 111.2).abs() < 0.01
+    let v2 = vp
+    Viewport.fit_y(mut v2, [mk(0, 50.0, 50.0, 50.0, 50.0, 1.0, true)], 800.0)
+    assert v2.price_min == 49.0 && v2.price_max == 51.0
+    let v3 = vp
+    Viewport.fit_y(mut v3, [], 800.0)
+    assert v3.price_min == 0.0 && v3.price_max == 100.0
+    let v4 = vp
+    Viewport.fit_y(mut v4, [mk(0, 0.0 / 0.0, 0.0 / 0.0, 0.0 / 0.0, 0.0 / 0.0, 1.0, true)], 800.0)
+    assert v4.price_min == 0.0 && v4.price_max == 100.0
+}
+
+test "pan_px horizontal and vertical" {
+    let vp = Viewport.default()
+    let v1 = vp
+    Viewport.pan_px(mut v1, 20.0, 0.0, 400.0)
+    assert v1.right_offset_bars == 3.0
+    let v2 = vp
+    Viewport.pan_px(mut v2, 0.0, 40.0, 400.0)
+    assert v2.price_min == 0.0 && v2.price_max == 100.0
+    let v3 = vp
+    v3.auto_scale = false
+    Viewport.pan_px(mut v3, 0.0, 40.0, 400.0)
+    assert v3.price_min == -10.0 && v3.price_max == 90.0
+    let v4 = vp
+    Viewport.pan_px(mut v4, -20.0, 0.0, 400.0)
+    assert v4.right_offset_bars == 7.0
+}
+
+test "zoom_at anchor invariance and clamp" {
+    let vp = Viewport.default()
+    let before: f64 = Viewport.x_to_bar_f64(vp, 400.0, 100, 800.0)
+    let v = vp
+    Viewport.zoom_at(mut v, 400.0, 2.0, 100, 800.0)
+    let after: f64 = Viewport.x_to_bar_f64(v, 400.0, 100, 800.0)
+    assert (before - after).abs() < 1e-6
+    assert v.bar_width_px == 20.0
+    let v2 = vp
+    Viewport.zoom_at(mut v2, 400.0, 100.0, 100, 800.0)
+    assert v2.bar_width_px == 80.0
+    let v3 = vp
+    Viewport.zoom_at(mut v3, 400.0, 0.01, 100, 800.0)
+    assert v3.bar_width_px == 2.0
+    let before2: f64 = Viewport.x_to_bar_f64(vp, 200.0, 100, 800.0)
+    let v4 = vp
+    Viewport.zoom_at(mut v4, 200.0, 0.5, 100, 800.0)
+    assert (before2 - Viewport.x_to_bar_f64(v4, 200.0, 100, 800.0)).abs() < 1e-6
+}
+
+test "nice_step and decimals" {
+    assert nice_step(1.0) == 1.0
+    assert nice_step(3.0) == 5.0
+    assert nice_step(1.5) == 2.0
+    assert nice_step(2.5) == 2.5
+    assert nice_step(2.6) == 5.0
+    assert nice_step(0.9) == 1.0
+    assert nice_step(0.3) == 0.5
+    assert nice_step(0.04) == 0.05
+    assert nice_step(10.0) == 10.0
+    assert nice_step(20.0) == 20.0
+    assert nice_step(0.0) == 1.0
+    assert decimals_for_step(1.0) == 0
+    assert decimals_for_step(10.0) == 0
+    assert decimals_for_step(0.5) == 1
+    assert decimals_for_step(0.05) == 2
+    assert decimals_for_step(0.2) == 1
+}
+
+test "compute_price_ticks linear" {
+    let vp = Viewport.default()
+    let ticks = compute_price_ticks(vp, 400.0, 10)
+    assert ticks.len() >= 5 && ticks.len() <= 11
+    assert ticks[0].price == 100.0
+    assert ticks[ticks.len() - 1].price == 0.0
+    assert ticks[0].label == "100"
+    assert ticks[ticks.len() - 1].label == "0"
+    let i: u64 = 1
+    while i < ticks.len() {
+        assert ticks[i].price < ticks[i - 1].price
+        assert ticks[i].y > ticks[i - 1].y
+        i += 1
+    }
+    assert compute_price_ticks(vp, 400.0, 0).len() == 0
+    assert compute_price_ticks(vp, 0.0, 10).len() == 0
+}
+
+test "compute_price_ticks log" {
+    let vp = Viewport { bar_width_px: 10.0, right_offset_bars: 5.0, price_min: 1.0, price_max: 100.0, auto_scale: true, log_scale: true }
+    let ticks = compute_price_ticks(vp, 400.0, 10)
+    assert ticks.len() >= 3
+    let i: u64 = 0
+    while i < ticks.len() {
+        assert ticks[i].price > 0.0 && ticks[i].price <= 100.0
+        if i > 0 {
+            assert ticks[i].price < ticks[i - 1].price
+        }
+        i += 1
+    }
+    let bad = Viewport { bar_width_px: 10.0, right_offset_bars: 5.0, price_min: 0.0, price_max: 100.0, auto_scale: true, log_scale: true }
+    assert compute_price_ticks(bad, 400.0, 10).len() >= 1
+}
+
+test "compute_time_ticks spacing" {
+    let vp = Viewport.default()
+    let bars = [
+        mk(1705276800000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705280400000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705284000000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705287600000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705291200000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705294800000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705298400000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705302000000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705305600000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705309200000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+    ]
+    let ticks = compute_time_ticks(bars, vp, 800.0, market_core.Timeframe.H1, 50.0)
+    assert ticks.len() >= 1 && ticks.len() < 10
+    let i: u64 = 1
+    while i < ticks.len() {
+        assert (ticks[i].x - ticks[i - 1].x) >= 50.0
+        i += 1
+    }
+    assert compute_time_ticks(bars, vp, 800.0, market_core.Timeframe.H1, 5.0).len() == 10
+    assert compute_time_ticks([], vp, 800.0, market_core.Timeframe.H1, 5.0).len() == 0
+}
+
+test "compute_time_ticks day rollover" {
+    let vp = Viewport.default()
+    let bars = [
+        mk(1705356000000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705359600000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705363200000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1705366800000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+    ]
+    let ticks = compute_time_ticks(bars, vp, 800.0, market_core.Timeframe.H1, 5.0)
+    assert ticks.len() == 4
+    assert !ticks[0].bold && !ticks[1].bold
+    assert ticks[2].bold && ticks[2].label == "16 Jan"
+    assert ticks[3].label == "01:00"
+}
+
+test "compute_time_ticks month and year rollover" {
+    let vp = Viewport.default()
+    let month_bars = [
+        mk(1706742000000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1706745600000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+    ]
+    let mt = compute_time_ticks(month_bars, vp, 800.0, market_core.Timeframe.H1, 5.0)
+    assert mt.len() == 2
+    assert mt[1].bold && mt[1].label == "01 Feb"
+    let year_bars = [
+        mk(1735686000000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+        mk(1735689600000, 10.0, 11.0, 9.0, 10.0, 1.0, true),
+    ]
+    let yt = compute_time_ticks(year_bars, vp, 800.0, market_core.Timeframe.H1, 5.0)
+    assert yt.len() == 2
+    assert yt[1].bold && yt[1].label == "Jan 2025"
+    let daily = compute_time_ticks(month_bars, vp, 800.0, market_core.Timeframe.D1, 5.0)
+    assert daily[1].label == "01 Feb"
+}
+
+test "grid modes" {
+    assert GridMode.label(GridMode.Single) == "Single"
+    assert GridMode.label(GridMode.SplitV) == "Split V"
+    assert GridMode.label(GridMode.SplitH) == "Split H"
+    assert GridMode.label(GridMode.Quad) == "Quad"
+    assert GridMode.next(GridMode.Single) == GridMode.SplitV
+    assert GridMode.next(GridMode.SplitV) == GridMode.SplitH
+    assert GridMode.next(GridMode.SplitH) == GridMode.Quad
+    assert GridMode.next(GridMode.Quad) == GridMode.Single
+    assert GridMode.pane_count(GridMode.Single) == 1
+    assert GridMode.pane_count(GridMode.SplitV) == 2
+    assert GridMode.pane_count(GridMode.SplitH) == 2
+    assert GridMode.pane_count(GridMode.Quad) == 4
+    let s = layout_panes(GridMode.Single, 800.0, 600.0, 10.0)
+    assert s.len() == 1 && s[0].x == 0.0 && s[0].y == 0.0 && s[0].w == 800.0 && s[0].h == 600.0
+    let v = layout_panes(GridMode.SplitV, 800.0, 600.0, 10.0)
+    assert v.len() == 2 && v[0].w == 395.0 && v[1].x == 405.0 && v[1].w == 395.0
+    assert v[0].h == 600.0 && v[1].h == 600.0
+    let h = layout_panes(GridMode.SplitH, 800.0, 600.0, 10.0)
+    assert h.len() == 2 && h[0].h == 295.0 && h[1].y == 305.0 && h[1].h == 295.0
+    let q = layout_panes(GridMode.Quad, 800.0, 600.0, 10.0)
+    assert q.len() == 4
+    assert q[0].x == 0.0 && q[0].y == 0.0 && q[0].w == 395.0 && q[0].h == 295.0
+    assert q[1].x == 405.0 && q[1].y == 0.0
+    assert q[2].x == 0.0 && q[2].y == 305.0
+    assert q[3].x == 405.0 && q[3].y == 305.0
+    let i: u64 = 0
+    while i < q.len() {
+        assert q[i].w > 0.0 && q[i].h > 0.0
+        let j: u64 = 0
+        while j < q.len() {
+            if j != i {
+                let overlap: bool = q[i].x < q[j].x + q[j].w && q[j].x < q[i].x + q[i].w && q[i].y < q[j].y + q[j].h && q[j].y < q[i].y + q[i].h
+                assert !overlap
+            }
+            j += 1
+        }
+        i += 1
+    }
+    assert layout_panes(GridMode.Single, 0.0, 600.0, 10.0).len() == 0
+}
+
+test "drawing tools and fib" {
+    assert DrawingTool.label(DrawingTool.Cursor) == "Cursor"
+    assert DrawingTool.label(DrawingTool.TrendLine) == "Trend Line"
+    assert DrawingTool.label(DrawingTool.HorizontalLine) == "Horizontal Line"
+    assert DrawingTool.label(DrawingTool.FibRetracement) == "Fib Retracement"
+    assert DrawingTool.label(DrawingTool.PriceRange) == "Price Range"
+    let lv = fib_levels()
+    assert lv[0] == 0.0 && lv[1] == 0.236 && lv[2] == 0.382 && lv[3] == 0.5 && lv[4] == 0.618 && lv[5] == 0.786 && lv[6] == 1.0
+    assert fib_price(100.0, 200.0, 0.5) == 150.0
+    assert fib_price(100.0, 200.0, 0.0) == 100.0
+    assert fib_price(100.0, 200.0, 1.0) == 200.0
+    assert (fib_price(100.0, 200.0, 0.382) - 138.2).abs() < 1e-9
+    let d = Drawing { id: 7, symbol: "BTCUSDT", tool: DrawingTool.TrendLine, t1_ms: 1000, p1: 10.0, t2_ms: 2000, p2: 20.0, color_rgba: 16711680, label: "t" }
+    let c = Drawing.clone_drawing(d)
+    assert c.id == 7 && c.symbol == "BTCUSDT" && c.tool == DrawingTool.TrendLine && c.t1_ms == 1000 && c.p1 == 10.0 && c.t2_ms == 2000 && c.p2 == 20.0 && c.color_rgba == 16711680 && c.label == "t"
+}

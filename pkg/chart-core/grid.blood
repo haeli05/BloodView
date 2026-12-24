@@ -1,0 +1,76 @@
+namespace chart_core
+
+@derive(Copy, Eq, Show) pub enum GridMode { Single, SplitV, SplitH, Quad }
+
+pub fn GridMode.label(m: GridMode) -> str {
+    match m {
+        .Single => "Single",
+        .SplitV => "Split V",
+        .SplitH => "Split H",
+        .Quad => "Quad",
+    }
+}
+
+pub fn GridMode.next(m: GridMode) -> GridMode {
+    match m {
+        .Single => GridMode.SplitV,
+        .SplitV => GridMode.SplitH,
+        .SplitH => GridMode.Quad,
+        .Quad => GridMode.Single,
+    }
+}
+
+pub fn GridMode.pane_count(m: GridMode) -> u64 {
+    match m {
+        .Single => 1,
+        .SplitV => 2,
+        .SplitH => 2,
+        .Quad => 4,
+    }
+}
+
+@derive(Copy, Show) pub struct PaneRect { pub pane_id: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+pub fn layout_panes(mode: GridMode, total_w: f32, total_h: f32, gap: f32) -> Vec<PaneRect> {
+    let out: Vec<PaneRect> = []
+    if total_w <= 0.0 || total_h <= 0.0 || !total_w.is_finite() || !total_h.is_finite() {
+        return out
+    }
+    let g: f32 = if gap < 0.0 || !gap.is_finite() { 0.0 } else { gap }
+    match mode {
+        .Single => {
+            out.push(PaneRect { pane_id: 0, x: 0.0, y: 0.0, w: total_w, h: total_h })
+            out
+        }
+        .SplitV => {
+            let w: f32 = (total_w - g) / 2.0
+            if w <= 0.0 {
+                return out
+            }
+            out.push(PaneRect { pane_id: 0, x: 0.0, y: 0.0, w: w, h: total_h })
+            out.push(PaneRect { pane_id: 1, x: w + g, y: 0.0, w: total_w - (w + g), h: total_h })
+            out
+        }
+        .SplitH => {
+            let h: f32 = (total_h - g) / 2.0
+            if h <= 0.0 {
+                return out
+            }
+            out.push(PaneRect { pane_id: 0, x: 0.0, y: 0.0, w: total_w, h: h })
+            out.push(PaneRect { pane_id: 1, x: 0.0, y: h + g, w: total_w, h: total_h - (h + g) })
+            out
+        }
+        .Quad => {
+            let w: f32 = (total_w - g) / 2.0
+            let h: f32 = (total_h - g) / 2.0
+            if w <= 0.0 || h <= 0.0 {
+                return out
+            }
+            out.push(PaneRect { pane_id: 0, x: 0.0, y: 0.0, w: w, h: h })
+            out.push(PaneRect { pane_id: 1, x: w + g, y: 0.0, w: total_w - (w + g), h: h })
+            out.push(PaneRect { pane_id: 2, x: 0.0, y: h + g, w: w, h: total_h - (h + g) })
+            out.push(PaneRect { pane_id: 3, x: w + g, y: h + g, w: total_w - (w + g), h: total_h - (h + g) })
+            out
+        }
+    }
+}

@@ -1,0 +1,66 @@
+namespace chart_core
+
+pub struct TimeTick { pub bar_idx: u64, pub x: f32, pub label: str, pub bold: bool }
+
+fn is_intraday_tf(tf: market_core.Timeframe) -> bool {
+    match tf {
+        .M1 => true,
+        .M3 => true,
+        .M5 => true,
+        .M15 => true,
+        .M30 => true,
+        .H1 => true,
+        .H2 => true,
+        .H4 => true,
+        _ => false,
+    }
+}
+
+pub fn compute_time_ticks(bars: [market_core.Kline], vp: Viewport, plot_w: f32, tf: market_core.Timeframe, min_spacing_px: f32) -> Vec<TimeTick> {
+    let out: Vec<TimeTick> = []
+    if plot_w <= 0.0 || !plot_w.is_finite() || bars.len() == 0 {
+        return out
+    }
+    let bar_count: u64 = bars.len()
+    let have_prev: bool = false
+    let prev_year: i64 = 0
+    let prev_month: u64 = 0
+    let prev_day: u64 = 0
+    let have_kept: bool = false
+    let last_x: f32 = 0.0
+    let i: u64 = 0
+    while i < bar_count {
+        let dt = market_core.unix_ms_to_utc(bars[i].open_time_ms)
+        let is_year: bool = have_prev && dt.year != prev_year
+        let is_month: bool = have_prev && dt.month != prev_month
+        let is_day: bool = have_prev && (dt.year != prev_year || dt.month != prev_month || dt.day != prev_day)
+        let x: f32 = Viewport.bar_to_x(vp, i, bar_count, plot_w)
+        if x >= 0.0 && x < plot_w {
+            let spaced: bool = !have_kept || min_spacing_px <= 0.0 || (x - last_x) >= min_spacing_px
+            if spaced {
+                let intraday: bool = is_intraday_tf(tf)
+                let bold: bool = is_year || is_month || (intraday && is_day)
+                let label: str = if is_year {
+                    market_core.format_mon_yyyy(dt)
+                } else if tf == .Mo1 {
+                    market_core.format_mon_yyyy(dt)
+                } else if tf == .D1 || tf == .W1 {
+                    market_core.format_dd_mon(dt)
+                } else if intraday && (is_month || is_day) {
+                    market_core.format_dd_mon(dt)
+                } else {
+                    market_core.format_hhmm(dt)
+                }
+                out.push(TimeTick { bar_idx: i, x: x, label: label, bold: bold })
+                have_kept = true
+                last_x = x
+            }
+        }
+        have_prev = true
+        prev_year = dt.year
+        prev_month = dt.month
+        prev_day = dt.day
+        i += 1
+    }
+    out
+}

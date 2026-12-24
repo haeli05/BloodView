@@ -1,3 +1,180 @@
 namespace chart_core
 
 pub fn version() -> str { "0.1.0" }
+
+@derive(Copy, Show) pub struct Viewport { pub bar_width_px: f32, pub right_offset_bars: f64, pub price_min: f64, pub price_max: f64, pub auto_scale: bool, pub log_scale: bool }
+
+pub fn Viewport.default() -> Viewport {
+    Viewport { bar_width_px: 10.0, right_offset_bars: 5.0, price_min: 0.0, price_max: 100.0, auto_scale: true, log_scale: false }
+}
+
+pub fn Viewport.bar_to_x(vp: Viewport, bar_idx: u64, bar_count: u64, plot_w: f32) -> f32 {
+    plot_w - (vp.right_offset_bars.to_f32() + bar_count.to_f32() - bar_idx.to_f32() - 0.5) * vp.bar_width_px
+}
+
+pub fn Viewport.x_to_bar_f64(vp: Viewport, x: f32, bar_count: u64, plot_w: f32) -> f64 {
+    if vp.bar_width_px <= 0.0 || !vp.bar_width_px.is_finite() {
+        return 0.0
+    }
+    vp.right_offset_bars + bar_count.to_f64() - 0.5 - (plot_w - x).to_f64() / vp.bar_width_px.to_f64()
+}
+
+pub fn Viewport.price_to_y(vp: Viewport, price: f64, plot_h: f32) -> f32 {
+    if plot_h <= 0.0 || !plot_h.is_finite() {
+        return 0.0
+    }
+    if !vp.price_max.is_finite() || !vp.price_min.is_finite() || !price.is_finite() || vp.price_max <= vp.price_min {
+        return plot_h / 2.0
+    }
+    if vp.log_scale && price > 0.0 && vp.price_min > 0.0 {
+        let log_max: f64 = vp.price_max.ln()
+        let log_min: f64 = vp.price_min.ln()
+        if log_max > log_min {
+            let y: f32 = plot_h * ((log_max - price.ln()) / (log_max - log_min)).to_f32()
+            if y < 0.0 {
+                return 0.0
+            }
+            if y > plot_h {
+                return plot_h
+            }
+            return y
+        }
+    }
+    let y: f32 = plot_h * ((vp.price_max - price) / (vp.price_max - vp.price_min)).to_f32()
+    if y < 0.0 {
+        return 0.0
+    }
+    if y > plot_h {
+        return plot_h
+    }
+    y
+}
+
+pub fn Viewport.y_to_price(vp: Viewport, y: f32, plot_h: f32) -> f64 {
+    if plot_h <= 0.0 || !plot_h.is_finite() || !vp.price_max.is_finite() || !vp.price_min.is_finite() || vp.price_max <= vp.price_min {
+        if vp.price_min.is_finite() {
+            return vp.price_min
+        }
+        return 0.0
+    }
+    let yy: f32 = y
+    if yy < 0.0 {
+        yy = 0.0
+    }
+    if yy > plot_h {
+        yy = plot_h
+    }
+    if vp.log_scale && vp.price_min > 0.0 {
+        let log_max: f64 = vp.price_max.ln()
+        let log_min: f64 = vp.price_min.ln()
+        if log_max > log_min {
+            return (log_max - (yy / plot_h).to_f64() * (log_max - log_min)).exp()
+        }
+    }
+    vp.price_max - (yy / plot_h).to_f64() * (vp.price_max - vp.price_min)
+}
+
+pub fn Viewport.visible_range(vp: Viewport, bar_count: u64, plot_w: f32) -> (u64, u64) {
+    if bar_count == 0 || plot_w <= 0.0 || !plot_w.is_finite() || vp.bar_width_px <= 0.0 || !vp.bar_width_px.is_finite() {
+        return (0, 0)
+    }
+    let first_f: f64 = Viewport.x_to_bar_f64(vp, 0.0, bar_count, plot_w)
+    let end_f: f64 = Viewport.x_to_bar_f64(vp, plot_w, bar_count, plot_w)
+    let start: u64 = 0
+    if first_f > 0.0 {
+        start = first_f.ceil().to_u64()
+    }
+    let end: u64 = 0
+    if end_f > 0.0 {
+        end = end_f.ceil().to_u64()
+    }
+    if start > bar_count {
+        start = bar_count
+    }
+    if end > bar_count {
+        end = bar_count
+    }
+    if end < start {
+        end = start
+    }
+    (start, end)
+}
+
+pub fn Viewport.fit_y(mut vp: Viewport, bars: [market_core.Kline], plot_w: f32) {
+    let (start, end) = Viewport.visible_range(vp, bars.len(), plot_w)
+    if end <= start {
+        return
+    }
+    let found: bool = false
+    let lo: f64 = 0.0
+    let hi: f64 = 0.0
+    let i: u64 = start
+    while i < end && i < bars.len() {
+        let bar = bars[i]
+        if bar.low.is_finite() && bar.high.is_finite() && !(vp.log_scale && bar.low <= 0.0) {
+            if !found {
+                lo = bar.low
+                hi = bar.high
+                found = true
+            } else {
+                if bar.low < lo {
+                    lo = bar.low
+                }
+                if bar.high > hi {
+                    hi = bar.high
+                }
+            }
+        }
+        i += 1
+    }
+    if !found || lo > hi {
+        return
+    }
+    if lo == hi {
+        vp.price_min = lo - 1.0
+        vp.price_max = hi + 1.0
+        return
+    }
+    let pad: f64 = (hi - lo) * 0.06
+    let new_max: f64 = hi + pad
+    if vp.log_scale && new_max <= 0.0 {
+        return
+    }
+    if vp.log_scale && lo - pad <= 0.0 {
+        vp.price_min = new_max / 100.0
+        vp.price_max = new_max
+        return
+    }
+    vp.price_min = lo - pad
+    vp.price_max = new_max
+}
+
+pub fn Viewport.pan_px(mut vp: Viewport, dx: f32, dy: f32, plot_h: f32) {
+    if vp.bar_width_px > 0.0 && dx.is_finite() {
+        vp.right_offset_bars = vp.right_offset_bars - dx.to_f64() / vp.bar_width_px.to_f64()
+        if vp.right_offset_bars < -2.0 {
+            vp.right_offset_bars = -2.0
+        }
+    }
+    if !vp.auto_scale && plot_h > 0.0 && dy.is_finite() && vp.price_max.is_finite() && vp.price_min.is_finite() && vp.price_max > vp.price_min {
+        let shift: f64 = dy.to_f64() / plot_h.to_f64() * (vp.price_max - vp.price_min)
+        vp.price_min = vp.price_min - shift
+        vp.price_max = vp.price_max - shift
+    }
+}
+
+pub fn Viewport.zoom_at(mut vp: Viewport, anchor_x: f32, factor: f32, bar_count: u64, plot_w: f32) {
+    if !factor.is_finite() || factor <= 0.0 {
+        return
+    }
+    let anchor_bar: f64 = Viewport.x_to_bar_f64(vp, anchor_x, bar_count, plot_w)
+    let new_width: f32 = vp.bar_width_px * factor
+    if new_width < 2.0 {
+        new_width = 2.0
+    }
+    if new_width > 80.0 {
+        new_width = 80.0
+    }
+    vp.bar_width_px = new_width
+    vp.right_offset_bars = (plot_w - anchor_x).to_f64() / new_width.to_f64() - bar_count.to_f64() + anchor_bar + 0.5
+}

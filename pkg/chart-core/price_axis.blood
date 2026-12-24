@@ -1,0 +1,109 @@
+namespace chart_core
+
+pub struct PriceTick { pub price: f64, pub y: f32, pub label: str }
+
+fn pow10_f64(exp: i64) -> f64 {
+    let result: f64 = 1.0
+    let e: i64 = exp
+    if e >= 0 {
+        while e > 0 {
+            result *= 10.0
+            e -= 1
+        }
+    } else {
+        while e < 0 {
+            result /= 10.0
+            e += 1
+        }
+    }
+    result
+}
+
+pub fn nice_step(rough_step: f64) -> f64 {
+    if !rough_step.is_finite() || rough_step <= 0.0 {
+        return 1.0
+    }
+    let exp: i64 = rough_step.log10().floor().to_i64()
+    let clamped: i64 = if exp < -300 { -300 } else if exp > 300 { 300 } else { exp }
+    let base: f64 = pow10_f64(clamped)
+    let mantissa: f64 = rough_step / base
+    if mantissa <= 1.0 {
+        return base
+    }
+    if mantissa <= 2.0 {
+        return base * 2.0
+    }
+    if mantissa <= 2.5 {
+        return base * 2.5
+    }
+    if mantissa <= 5.0 {
+        return base * 5.0
+    }
+    base * 10.0
+}
+
+pub fn decimals_for_step(step: f64) -> u64 {
+    if !step.is_finite() || step <= 0.0 {
+        return 0
+    }
+    let d: u64 = 0
+    while d <= 8 {
+        let scaled: f64 = step * pow10_f64(d.to_i64())
+        if (scaled - scaled.round()).abs() < 1e-9 {
+            return d
+        }
+        d += 1
+    }
+    8
+}
+
+pub fn compute_price_ticks(vp: Viewport, plot_h: f32, max_ticks: u64) -> Vec<PriceTick> {
+    let out: Vec<PriceTick> = []
+    if plot_h <= 0.0 || !plot_h.is_finite() || max_ticks == 0 || !vp.price_max.is_finite() || !vp.price_min.is_finite() || vp.price_max <= vp.price_min {
+        return out
+    }
+    if vp.log_scale && vp.price_min > 0.0 {
+        let log_range: f64 = vp.price_max.log10() - vp.price_min.log10()
+        if log_range.is_finite() && log_range > 0.0 {
+            let step_log: f64 = nice_step(log_range / max_ticks.to_f64())
+            if step_log.is_finite() && step_log > 0.0 {
+                let top_exp: f64 = vp.price_max.log10()
+                let bot_exp: f64 = vp.price_min.log10()
+                let exp: f64 = (top_exp / step_log).ceil() * step_log
+                let intervals: u64 = 0
+                let base: f64 = 10.0
+                while exp >= bot_exp - 1e-9 && intervals <= max_ticks {
+                    let price: f64 = base.pow(exp)
+                    if price.is_finite() && price <= vp.price_max && price >= vp.price_min {
+                        let y: f32 = Viewport.price_to_y(vp, price, plot_h)
+                        if y >= 0.0 && y <= plot_h {
+                            out.push(PriceTick { price: price, y: y, label: market_core.format_price(price, decimals_for_step(price)) })
+                        }
+                    }
+                    exp -= step_log
+                    intervals += 1
+                }
+                return out
+            }
+        }
+    }
+    let step: f64 = nice_step((vp.price_max - vp.price_min) / max_ticks.to_f64())
+    if !step.is_finite() || step <= 0.0 {
+        return out
+    }
+    let dec: u64 = decimals_for_step(step)
+    let price: f64 = (vp.price_max / step).floor() * step
+    if price == 0.0 {
+        price = 0.0
+    }
+    let count: u64 = 0
+    while price >= vp.price_min && count <= max_ticks && count <= 10000 {
+        let y: f32 = Viewport.price_to_y(vp, price, plot_h)
+        if y >= 0.0 && y <= plot_h {
+            out.push(PriceTick { price: price, y: y, label: market_core.format_price(price, dec) })
+        }
+        price -= step
+        count += 1
+    }
+    out
+}
