@@ -1,0 +1,116 @@
+namespace bars
+
+/// Renko: bricks of a fixed size that form when the close moves a full brick
+/// beyond the last brick's close. A reversal needs one brick past the last
+/// brick's open (two bricks from its close), so small reversals do not draw.
+///
+/// The first brick is measured from the first valid close. At most one
+/// price (the close) is read per source candle.
+///
+/// The output of a single candle is capped at 10000 bricks so a tiny brick
+/// size against a huge move cannot run away. Bricks take the completing
+/// candle's open_time_ms and closed flag, and the first brick formed by a
+/// candle takes the volume accumulated since the previous brick; further
+/// bricks formed by the same candle carry zero volume.
+pub fn auto_brick_size(src: [market_core.Kline]) -> f64 {
+    let total: f64 = 0.0
+    let count: u64 = 0
+    for bar in src {
+        if !market_core.Kline.is_valid(bar) {
+            continue
+        }
+        total += bar.high - bar.low
+        count += 1
+    }
+    if count == 0 {
+        return 0.0
+    }
+    let mean: f64 = total / count.to_f64()
+    if mean != mean || mean == 1.0 / 0.0 || mean == -1.0 / 0.0 || mean <= 0.0 {
+        return 0.0
+    }
+    mean
+}
+
+fn is_finite_price(x: f64) -> bool {
+    x == x && x != 1.0 / 0.0 && x != -1.0 / 0.0
+}
+
+pub fn to_renko(src: [market_core.Kline], brick_size: f64) -> Vec<market_core.Kline> {
+    let out: Vec<market_core.Kline> = []
+    let size: f64 = if !is_finite_price(brick_size) || brick_size <= 0.0 { auto_brick_size(src) } else { brick_size }
+    if !is_finite_price(size) || size <= 0.0 {
+        return out
+    }
+    let slack: f64 = size * 1e-9
+    let has_ref: bool = false
+    let ref_price: f64 = 0.0
+    let has_last: bool = false
+    let last_open: f64 = 0.0
+    let last_close: f64 = 0.0
+    let pending_volume: f64 = 0.0
+    for bar in src {
+        if !market_core.Kline.is_valid(bar) {
+            continue
+        }
+        let pending: f64 = pending_volume + bar.volume
+        pending_volume = pending
+        if !has_ref {
+            has_ref = true
+            ref_price = bar.close
+            continue
+        }
+        let mut_steps: u64 = 0
+        while true {
+            if mut_steps >= 10000 {
+                break
+            }
+            let formed: bool = false
+            let next_open: f64 = 0.0
+            let next_close: f64 = 0.0
+            if !has_last {
+                if bar.close >= ref_price + size - slack {
+                    formed = true
+                    next_open = ref_price
+                    next_close = ref_price + size
+                } else if bar.close <= ref_price - size + slack {
+                    formed = true
+                    next_open = ref_price
+                    next_close = ref_price - size
+                }
+            } else if last_close > last_open {
+                if bar.close >= last_close + size - slack {
+                    formed = true
+                    next_open = last_close
+                    next_close = last_close + size
+                } else if bar.close <= last_open - size + slack {
+                    formed = true
+                    next_open = last_open
+                    next_close = last_open - size
+                }
+            } else {
+                if bar.close <= last_close - size + slack {
+                    formed = true
+                    next_open = last_close
+                    next_close = last_close - size
+                } else if bar.close >= last_open + size - slack {
+                    formed = true
+                    next_open = last_open
+                    next_close = last_open + size
+                }
+            }
+            if !formed {
+                break
+            }
+            let brick_high: f64 = if next_open > next_close { next_open } else { next_close }
+            let brick_low: f64 = if next_open < next_close { next_open } else { next_close }
+            out.push(market_core.Kline { open_time_ms: bar.open_time_ms, open: next_open, high: brick_high, low: brick_low, close: next_close, volume: pending_volume, closed: bar.closed })
+            pending_volume = 0.0
+            has_last = true
+            last_open = next_open
+            last_close = next_close
+            mut_steps += 1
+        }
+    }
+    out
+}

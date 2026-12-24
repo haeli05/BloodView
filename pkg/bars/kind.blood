@@ -1,3 +1,43 @@
 namespace bars
 
 pub fn version() -> str { "0.1.0" }
+
+@derive(Copy, Eq, Show) pub enum ChartKind { Candles, HollowCandles, HeikinAshi, OhlcBars, Line, Area, Renko }
+
+pub fn ChartKind.label(k: ChartKind) -> str {
+    match k {
+        .Candles => "Candles",
+        .HollowCandles => "Hollow Candles",
+        .HeikinAshi => "Heikin Ashi",
+        .OhlcBars => "OHLC Bars",
+        .Line => "Line",
+        .Area => "Area",
+        .Renko => "Renko",
+    }
+}
+
+pub fn ChartKind.next(k: ChartKind) -> ChartKind {
+    match k {
+        .Candles => ChartKind.HollowCandles,
+        .HollowCandles => ChartKind.HeikinAshi,
+        .HeikinAshi => ChartKind.OhlcBars,
+        .OhlcBars => ChartKind.Line,
+        .Line => ChartKind.Area,
+        .Area => ChartKind.Renko,
+        .Renko => ChartKind.Candles,
+    }
+}
+
+pub fn transform_bars(src: [market_core.Kline], kind: ChartKind, renko_brick: f64) -> Vec<market_core.Kline> {
+    match kind {
+        .HeikinAshi => to_heikin_ashi(src),
+        .Renko => to_renko(src, renko_brick),
+        _ => {
+            let out: Vec<market_core.Kline> = []
+            for bar in src {
+                out.push(bar)
+            }
+            out
+        }
+    }
+}

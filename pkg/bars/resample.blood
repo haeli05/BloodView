@@ -1,0 +1,91 @@
+namespace bars
+
+/// Resample klines into buckets of tf.duration_ms() anchored at the epoch.
+///
+/// Bucket starts use Euclidean (floor) division, so negative timestamps
+/// bucket correctly (e.g. -1 ms falls in the bucket starting at
+/// -duration_ms). Input is sorted ascending before aggregation, invalid
+/// bars are skipped, and the result is sorted ascending. A bucket takes
+/// the first bar's open, the maximum high, the minimum low, the last
+/// bar's close and closed flag, and the sum of volumes.
+fn div_euclid_ms(a: i64, b: i64) -> i64 {
+    let q: i64 = a / b
+    let r: i64 = a % b
+    if r != 0 && ((r < 0) != (b < 0)) {
+        q - 1
+    } else {
+        q
+    }
+}
+
+pub fn resample_klines(src: [market_core.Kline], tf: market_core.Timeframe) -> Vec<market_core.Kline> {
+    let duration: i64 = market_core.Timeframe.duration_ms(tf)
+    if duration <= 0 {
+        return []
+    }
+    let sorted: Vec<market_core.Kline> = []
+    for bar in src {
+        if market_core.Kline.is_valid(bar) {
+            sorted.push(bar)
+        }
+    }
+    // Insertion sort by open_time_ms (bubble pass) using only Copy swaps.
+    let mut_n: u64 = sorted.len()
+    let mut_i: u64 = 0
+    while mut_i < mut_n {
+        let mut_j: u64 = 0
+        let mut_swapped: bool = false
+        while mut_j + 1 < mut_n {
+            if sorted[mut_j].open_time_ms > sorted[mut_j + 1].open_time_ms {
+                let tmp: market_core.Kline = sorted[mut_j]
+                sorted[mut_j] = sorted[mut_j + 1]
+                sorted[mut_j + 1] = tmp
+                mut_swapped = true
+            }
+            mut_j += 1
+        }
+        if !mut_swapped {
+            break
+        }
+        mut_i += 1
+    }
+    let out: Vec<market_core.Kline> = []
+    let has_current: bool = false
+    let cur_start: i64 = 0
+    let cur_open: f64 = 0.0
+    let cur_high: f64 = 0.0
+    let cur_low: f64 = 0.0
+    let cur_close: f64 = 0.0
+    let cur_volume: f64 = 0.0
+    let cur_closed: bool = false
+    for bar in sorted {
+        let bucket_start: i64 = div_euclid_ms(bar.open_time_ms, duration) * duration
+        if has_current && bucket_start == cur_start {
+            if bar.high > cur_high {
+                cur_high = bar.high
+            }
+            if bar.low < cur_low {
+                cur_low = bar.low
+            }
+            cur_close = bar.close
+            cur_volume += bar.volume
+            cur_closed = bar.closed
+        } else {
+            if has_current {
+                out.push(market_core.Kline { open_time_ms: cur_start, open: cur_open, high: cur_high, low: cur_low, close: cur_close, volume: cur_volume, closed: cur_closed })
+            }
+            has_current = true
+            cur_start = bucket_start
+            cur_open = bar.open
+            cur_high = bar.high
+            cur_low = bar.low
+            cur_close = bar.close
+            cur_volume = bar.volume
+            cur_closed = bar.closed
+        }
+    }
+    if has_current {
+        out.push(market_core.Kline { open_time_ms: cur_start, open: cur_open, high: cur_high, low: cur_low, close: cur_close, volume: cur_volume, closed: cur_closed })
+    }
+    out
+}

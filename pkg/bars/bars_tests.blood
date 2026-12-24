@@ -1,0 +1,303 @@
+namespace bars
+
+fn mk(t: i64, o: f64, h: f64, l: f64, c: f64, v: f64, closed: bool) -> market_core.Kline {
+    market_core.Kline { open_time_ms: t, open: o, high: h, low: l, close: c, volume: v, closed: closed }
+}
+
+fn flat(t: i64, price: f64) -> market_core.Kline {
+    mk(t, price, price, price, price, 10.0, true)
+}
+
+test "version_value" {
+    assert version() == "0.1.0"
+}
+
+test "chart kind labels" {
+    assert ChartKind.label(ChartKind.Candles) == "Candles"
+    assert ChartKind.label(ChartKind.HollowCandles) == "Hollow Candles"
+    assert ChartKind.label(ChartKind.HeikinAshi) == "Heikin Ashi"
+    assert ChartKind.label(ChartKind.OhlcBars) == "OHLC Bars"
+    assert ChartKind.label(ChartKind.Line) == "Line"
+    assert ChartKind.label(ChartKind.Area) == "Area"
+    assert ChartKind.label(ChartKind.Renko) == "Renko"
+}
+
+test "chart kind next cycles through all variants" {
+    assert ChartKind.next(ChartKind.Candles) == ChartKind.HollowCandles
+    assert ChartKind.next(ChartKind.HollowCandles) == ChartKind.HeikinAshi
+    assert ChartKind.next(ChartKind.HeikinAshi) == ChartKind.OhlcBars
+    assert ChartKind.next(ChartKind.OhlcBars) == ChartKind.Line
+    assert ChartKind.next(ChartKind.Line) == ChartKind.Area
+    assert ChartKind.next(ChartKind.Area) == ChartKind.Renko
+    assert ChartKind.next(ChartKind.Renko) == ChartKind.Candles
+    let start: ChartKind = ChartKind.Candles
+    let step1: ChartKind = ChartKind.next(start)
+    let step2: ChartKind = ChartKind.next(step1)
+    let step3: ChartKind = ChartKind.next(step2)
+    let step4: ChartKind = ChartKind.next(step3)
+    let step5: ChartKind = ChartKind.next(step4)
+    let step6: ChartKind = ChartKind.next(step5)
+    let step7: ChartKind = ChartKind.next(step6)
+    assert step7 == start
+    assert step1 == ChartKind.HollowCandles
+    assert step2 == ChartKind.HeikinAshi
+    assert step3 == ChartKind.OhlcBars
+    assert step4 == ChartKind.Line
+    assert step5 == ChartKind.Area
+    assert step6 == ChartKind.Renko
+}
+
+test "heikin ashi empty and single bar" {
+    let empty = to_heikin_ashi([])
+    assert empty.len() == 0
+    let single = to_heikin_ashi([mk(1000, 10.0, 14.0, 8.0, 12.0, 5.0, true)])
+    assert single.len() == 1
+    assert single[0].open == 11.0
+    assert single[0].high == 14.0
+    assert single[0].low == 8.0
+    assert single[0].close == 11.0
+    assert single[0].volume == 5.0
+    assert single[0].open_time_ms == 1000
+    assert single[0].closed
+}
+
+test "heikin ashi multi-bar trend exact values" {
+    let out = to_heikin_ashi([
+        mk(0, 10.0, 14.0, 8.0, 12.0, 1.0, true),
+        mk(60000, 12.0, 18.0, 11.0, 16.0, 2.0, true),
+        mk(120000, 16.0, 17.0, 9.0, 10.0, 3.0, false),
+    ])
+    assert out.len() == 3
+    assert out[0].open == 11.0
+    assert out[0].high == 14.0
+    assert out[0].low == 8.0
+    assert out[0].close == 11.0
+    assert out[1].open == 11.0
+    assert out[1].high == 18.0
+    assert out[1].low == 11.0
+    assert out[1].close == 14.25
+    assert out[2].open == 12.625
+    assert out[2].high == 17.0
+    assert out[2].low == 9.0
+    assert out[2].close == 13.0
+    assert out[2].volume == 3.0
+    assert !out[2].closed
+    assert out[1].open_time_ms == 60000
+}
+
+test "heikin ashi skips invalid bars" {
+    let out = to_heikin_ashi([
+        mk(0, 10.0, 10.0, 10.0, 10.0, 1.0, true),
+        mk(60000, 0.0, 1.0, 1.0, 1.0, 1.0, true),
+        mk(120000, 20.0, 20.0, 20.0, 20.0, 2.0, true),
+    ])
+    assert out.len() == 2
+    assert out[0].open == 10.0
+    assert out[0].close == 10.0
+    // The invalid bar does not seed the recursion: open is (10 + 10) / 2,
+    // and low stretches to that open.
+    assert out[1].open == 10.0
+    assert out[1].high == 20.0
+    assert out[1].low == 10.0
+    assert out[1].close == 20.0
+    let nan_out = to_heikin_ashi([mk(0, 0.0 / 0.0, 1.0, 1.0, 1.0, 1.0, true), mk(60000, 10.0, 10.0, 10.0, 10.0, 1.0, true)])
+    assert nan_out.len() == 1
+    assert nan_out[0].open == 10.0
+}
+
+test "renko auto brick size" {
+    assert auto_brick_size([]) == 0.0
+    assert auto_brick_size([flat(0, 10.0), flat(60000, 11.0)]) == 0.0
+    assert auto_brick_size([mk(0, 10.0, 12.0, 10.0, 10.0, 1.0, true), mk(60000, 10.0, 12.0, 10.0, 10.0, 1.0, true)]) == 2.0
+    assert auto_brick_size([mk(0, 10.0, 12.0, 10.0, 10.0, 1.0, true), mk(60000, 10.0, 14.0, 10.0, 10.0, 1.0, true)]) == 3.0
+    // Invalid (NaN / infinite) bars are skipped.
+    assert auto_brick_size([mk(0, 10.0, 12.0, 10.0, 10.0, 1.0, true), mk(60000, 10.0, 0.0 / 0.0, 10.0, 10.0, 1.0, true)]) == 2.0
+    assert auto_brick_size([mk(0, 10.0, 1.0 / 0.0, 10.0, 10.0, 1.0, true)]) == 0.0
+    assert auto_brick_size([mk(0, 0.0, 1.0, 1.0, 1.0, 1.0, true)]) == 0.0
+}
+
+test "renko explicit brick trend" {
+    let out = to_renko([flat(0, 10.0), flat(60000, 10.0), flat(120000, 11.0), flat(180000, 12.0)], 1.0)
+    assert out.len() == 2
+    assert out[0].open == 10.0
+    assert out[0].close == 11.0
+    assert out[0].high == 11.0
+    assert out[0].low == 10.0
+    assert out[1].open == 11.0
+    assert out[1].close == 12.0
+    assert to_renko([], 1.0).len() == 0
+    assert to_renko([flat(0, 10.0)], 1.0).len() == 0
+    // A single candle can run several bricks.
+    let multi = to_renko([flat(0, 10.0), flat(60000, 13.0)], 1.0)
+    assert multi.len() == 3
+    assert multi[0].open == 10.0
+    assert multi[0].close == 11.0
+    assert multi[1].open == 11.0
+    assert multi[1].close == 12.0
+    assert multi[2].open == 12.0
+    assert multi[2].close == 13.0
+}
+
+test "renko reversals" {
+    let up_down = to_renko([flat(0, 10.0), flat(60000, 12.0), flat(120000, 11.0), flat(180000, 10.0)], 1.0)
+    assert up_down.len() == 3
+    assert up_down[0].open == 10.0
+    assert up_down[0].close == 11.0
+    assert up_down[1].open == 11.0
+    assert up_down[1].close == 12.0
+    assert up_down[2].open == 11.0
+    assert up_down[2].close == 10.0
+    let down_up = to_renko([flat(0, 10.0), flat(60000, 8.0), flat(120000, 9.0), flat(180000, 10.0)], 1.0)
+    assert down_up.len() == 3
+    assert down_up[0].open == 10.0
+    assert down_up[0].close == 9.0
+    assert down_up[1].open == 9.0
+    assert down_up[1].close == 8.0
+    assert down_up[2].open == 9.0
+    assert down_up[2].close == 10.0
+    // A one-brick pullback does not reverse.
+    assert to_renko([flat(0, 10.0), flat(60000, 12.0), flat(120000, 11.0)], 1.0).len() == 2
+    assert to_renko([flat(0, 10.0), flat(60000, 9.0)], 1.0).len() == 1
+    assert to_renko([flat(0, 10.0), flat(60000, 8.0)], 1.0).len() == 2
+    // Quiet moves form no bricks.
+    assert to_renko([flat(0, 10.0), flat(60000, 10.0), flat(120000, 9.5)], 1.0).len() == 0
+}
+
+test "renko zero and non-finite brick guard" {
+    let src = [mk(0, 10.0, 11.0, 10.0, 10.0, 1.0, true), mk(60000, 11.0, 12.0, 11.0, 11.0, 1.0, true)]
+    let zero = to_renko(src, 0.0)
+    assert zero.len() == 1
+    assert zero[0].open == 10.0
+    assert zero[0].close == 11.0
+    assert to_renko(src, -1.0).len() == 1
+    assert to_renko(src, 0.0 / 0.0).len() == 1
+    assert to_renko(src, 1.0 / 0.0).len() == 1
+    assert to_renko(src, -1.0 / 0.0).len() == 1
+    assert to_renko([], 0.0).len() == 0
+    assert to_renko([], 0.0 / 0.0).len() == 0
+    // A huge move is capped instead of looping without bound.
+    assert to_renko([flat(0, 10.0), flat(60000, 20000.0)], 1.0).len() <= 10000
+}
+
+test "resample 1m to 5m" {
+    let out = resample_klines([
+        mk(0, 10.0, 11.0, 9.0, 10.5, 1.0, true),
+        mk(60000, 10.5, 12.0, 10.0, 11.0, 2.0, true),
+        mk(120000, 11.0, 11.5, 10.5, 11.25, 3.0, true),
+        mk(180000, 11.25, 12.0, 11.0, 11.5, 4.0, true),
+        mk(240000, 11.5, 13.0, 11.4, 12.0, 5.0, true),
+    ], market_core.Timeframe.M5)
+    assert out.len() == 1
+    assert out[0].open_time_ms == 0
+    assert out[0].open == 10.0
+    assert out[0].high == 13.0
+    assert out[0].low == 9.0
+    assert out[0].close == 12.0
+    assert out[0].volume == 15.0
+}
+
+test "resample 1h to 4h" {
+    let out = resample_klines([
+        flat(0, 10.0),
+        flat(3600000, 20.0),
+        flat(7200000, 30.0),
+        flat(10800000, 40.0),
+    ], market_core.Timeframe.H4)
+    assert out.len() == 1
+    assert out[0].open_time_ms == 0
+    assert out[0].open == 10.0
+    assert out[0].high == 40.0
+    assert out[0].low == 10.0
+    assert out[0].close == 40.0
+    assert out[0].volume == 40.0
+}
+
+test "resample partial final bucket and empty" {
+    assert resample_klines([], market_core.Timeframe.M5).len() == 0
+    let out = resample_klines([
+        flat(0, 10.0),
+        flat(60000, 11.0),
+        flat(120000, 12.0),
+        flat(180000, 13.0),
+        flat(240000, 14.0),
+        flat(300000, 15.0),
+    ], market_core.Timeframe.M5)
+    assert out.len() == 2
+    assert out[0].open_time_ms == 0
+    assert out[0].close == 14.0
+    assert out[0].volume == 50.0
+    assert out[1].open_time_ms == 300000
+    assert out[1].open == 15.0
+    assert out[1].close == 15.0
+    assert out[1].volume == 10.0
+}
+
+test "resample sorts unsorted input and handles negative timestamps" {
+    let shuffled = resample_klines([
+        mk(120000, 11.0, 11.0, 11.0, 11.0, 3.0, true),
+        mk(0, 10.0, 10.0, 10.0, 10.0, 1.0, true),
+        mk(60000, 10.5, 10.5, 10.5, 10.5, 2.0, true),
+    ], market_core.Timeframe.M5)
+    assert shuffled.len() == 1
+    assert shuffled[0].open == 10.0
+    assert shuffled[0].close == 11.0
+    assert shuffled[0].volume == 6.0
+    let negative = resample_klines([
+        mk(-1, 9.0, 9.0, 9.0, 9.0, 1.0, true),
+        mk(-60000, 8.0, 8.0, 8.0, 8.0, 2.0, true),
+        mk(0, 10.0, 10.0, 10.0, 10.0, 4.0, true),
+    ], market_core.Timeframe.M5)
+    assert negative.len() == 2
+    assert negative[0].open_time_ms == -300000
+    assert negative[0].open == 8.0
+    assert negative[0].close == 9.0
+    assert negative[0].volume == 3.0
+    assert negative[1].open_time_ms == 0
+    assert negative[1].open == 10.0
+}
+
+test "transform bars passthrough kinds" {
+    let src = [mk(0, 10.0, 11.0, 9.0, 10.5, 1.0, true), mk(60000, 10.5, 11.0, 10.0, 10.75, 2.0, false)]
+    let candles = transform_bars(src, ChartKind.Candles, 1.0)
+    assert candles.len() == 2
+    assert candles[0].open == 10.0
+    assert candles[0].high == 11.0
+    assert candles[1].close == 10.75
+    assert !candles[1].closed
+    assert transform_bars(src, ChartKind.HollowCandles, 1.0).len() == 2
+    assert transform_bars(src, ChartKind.OhlcBars, 1.0).len() == 2
+    assert transform_bars(src, ChartKind.Line, 1.0).len() == 2
+    assert transform_bars(src, ChartKind.Area, 1.0).len() == 2
+    assert transform_bars([], ChartKind.Candles, 1.0).len() == 0
+    assert transform_bars([], ChartKind.HollowCandles, 1.0).len() == 0
+    assert transform_bars([], ChartKind.OhlcBars, 1.0).len() == 0
+    assert transform_bars([], ChartKind.Line, 1.0).len() == 0
+    assert transform_bars([], ChartKind.Area, 1.0).len() == 0
+}
+
+test "transform bars heikin ashi and renko" {
+    let ha_src = [
+        mk(0, 10.0, 14.0, 8.0, 12.0, 1.0, true),
+        mk(60000, 12.0, 18.0, 11.0, 16.0, 2.0, true),
+    ]
+    let ha = transform_bars(ha_src, ChartKind.HeikinAshi, 1.0)
+    assert ha.len() == 2
+    assert ha[0].open == 11.0
+    assert ha[0].close == 11.0
+    assert ha[1].open == 11.0
+    assert ha[1].close == 14.25
+    assert transform_bars([], ChartKind.HeikinAshi, 1.0).len() == 0
+    let renko = transform_bars([flat(0, 10.0), flat(60000, 12.0), flat(120000, 11.0), flat(180000, 10.0)], ChartKind.Renko, 1.0)
+    assert renko.len() == 3
+    assert renko[0].open == 10.0
+    assert renko[0].close == 11.0
+    assert renko[1].open == 11.0
+    assert renko[1].close == 12.0
+    assert renko[2].open == 11.0
+    assert renko[2].close == 10.0
+    let auto = transform_bars([mk(0, 10.0, 11.0, 10.0, 10.0, 1.0, true), mk(60000, 11.0, 12.0, 11.0, 11.0, 1.0, true)], ChartKind.Renko, 0.0)
+    assert auto.len() == 1
+    assert auto[0].open == 10.0
+    assert auto[0].close == 11.0
+    assert transform_bars([], ChartKind.Renko, 1.0).len() == 0
+}

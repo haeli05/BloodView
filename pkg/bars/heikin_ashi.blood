@@ -1,0 +1,44 @@
+namespace bars
+
+/// Heikin Ashi: one smoothed bar per source candle.
+///
+/// close = (open + high + low + close) / 4
+/// open  = (previous HA open + previous HA close) / 2, first bar: (open + close) / 2
+/// high  = max(high, open, close)
+/// low   = min(low, open, close)
+///
+/// Invalid bars (per market_core.Kline.is_valid) are skipped and do not
+/// affect the recursive open. The source bar's open_time_ms, volume and
+/// closed flag are preserved.
+pub fn to_heikin_ashi(src: [market_core.Kline]) -> Vec<market_core.Kline> {
+    let out: Vec<market_core.Kline> = []
+    let has_prev: bool = false
+    let prev_open: f64 = 0.0
+    let prev_close: f64 = 0.0
+    for bar in src {
+        if !market_core.Kline.is_valid(bar) {
+            continue
+        }
+        let ha_close: f64 = (bar.open + bar.high + bar.low + bar.close) / 4.0
+        let ha_open: f64 = if has_prev { (prev_open + prev_close) / 2.0 } else { (bar.open + bar.close) / 2.0 }
+        let ha_high: f64 = bar.high
+        let ha_low: f64 = bar.low
+        if ha_open > ha_high {
+            ha_high = ha_open
+        }
+        if ha_close > ha_high {
+            ha_high = ha_close
+        }
+        if ha_open < ha_low {
+            ha_low = ha_open
+        }
+        if ha_close < ha_low {
+            ha_low = ha_close
+        }
+        out.push(market_core.Kline { open_time_ms: bar.open_time_ms, open: ha_open, high: ha_high, low: ha_low, close: ha_close, volume: bar.volume, closed: bar.closed })
+        has_prev = true
+        prev_open = ha_open
+        prev_close = ha_close
+    }
+    out
+}
