@@ -1,178 +1,94 @@
 <div align="center">
 
-# DegenView: the free, open source TradingView alternative
+<img src="assets/brand/BloodView-512-rounded.png" alt="BloodView" width="128">
 
-Charts for crypto, stocks, forex and prediction markets, with Pine Script v6 that runs on your own machine.
-No account. No subscription.
+# BloodView
 
-[![Latest release](https://img.shields.io/github/v/release/degenview/degenview?include_prereleases&label=release)](https://github.com/degenview/degenview/releases)
-[![Downloads](https://img.shields.io/github/downloads/degenview/degenview/total)](https://github.com/degenview/degenview/releases)
-[![Stars](https://img.shields.io/github/stars/degenview/degenview)](https://github.com/degenview/degenview/stargazers)
-[![License](https://img.shields.io/github/license/degenview/degenview)](LICENSE.md)
-![Platforms](https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-lightgrey)
+Native GPU market charting desktop app written entirely in [Blood](https://github.com/anomalyco/blood), with live TradingView subscription streaming.
 
-[Website](https://degenview.app) · [Download](#download) · [Docs](https://docs.degenview.app) · [Compare with TradingView](https://degenview.app/tradingview-alternative/)
-
-<br>
-
-![DegenView showing a BTCUSDT candlestick chart with a volume panel, RSI, EMA, a Pine overlay and a MACD pane](assets/screenshots/hero.png)
+![Blood 0.0.22](https://img.shields.io/badge/Blood-0.0.22-C81018)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-141414)](LICENSE.md)
+![Platform: macOS Apple Silicon](https://img.shields.io/badge/Platform-macOS%20Apple%20Silicon-lightgrey)
 
 </div>
 
-## Why DegenView
+## Why BloodView
 
-- **Free and open source.** GPL-3.0, no paywalled features.
-- **No account.** Install it and start charting.
-- **Private.** Your scripts, alerts, watchlists and portfolios stay on your device.
-- **Native and fast.** Built in Rust for macOS, Windows and Linux.
+- **Pure Blood, native GPU.** Built directly on Blood `0.0.22` and its Metal-backed `pkg/ui` renderer with zero Electron, web views, or garbage collection.
+- **First-class TradingView live data.** Connects over Blood's pure-Blood TLS 1.3 WebSocket client (`pkg/http` + `pkg/tls`) to your TradingView subscription stream (`prodata.tradingview.com`) or falls back cleanly to anonymous free/delayed data (`data.tradingview.com`).
+- **Local and private.** Watchlists, drawings, alerts, Pine scripts, and cached candles live in local SQLite (`pkg/bsqlite`); credentials stay in the macOS Keychain (`ui.desktop.CredentialHost`).
+- **Capability-scoped packages.** Pure math, bar synthesis, axis layout, indicators, and alert logic declare zero host capabilities.
+- **MITNC-1.0 licensed.** See [LICENSE.md](LICENSE.md).
 
-## Features
+## TradingView Subscription Live Data
 
-### Markets
+BloodView supports three authentication modes for TradingView data:
 
-- **Crypto** from Binance, Coinbase, OKX, Kraken, Bybit, Bitget, KuCoin, BingX, Gate.io, MEXC, Bitvavo, Bitstamp, Bitpanda (with a free API key), Robinhood, Hyperliquid, CoinGecko and on-chain DEX pairs, searchable side by side.
-- **Crypto market caps**: `TOTAL`, `TOTAL2`, `TOTAL3`, `BTC.D`, `ETH.D` and `USDT.D` as candle charts, named as on TradingView (`CRYPTOCAP:TOTAL`), from CoinMarketCap's website data with no key. In search, watchlists, alerts, indicators and Pine.
-- **Binance, Bybit, Bitget and BingX perpetual futures** (USDⓈ-M, linear, inverse and USDT-margined) next to spot, written `BTCUSDT.P`, with their own history and live candles, and on Binance and Bybit their order book.
-- **US stocks and ETFs** through Yahoo Finance with no key, or through Alpaca with a free key for its feed and longer intraday history.
-- **Russian shares and funds** from the Moscow Exchange (MOEX) with no key: charts, search by ticker or company name and watchlist prices, 15 minutes delayed as the exchange publishes them for free.
-- **US stocks and ETFs, forex pairs, metals and coins** through Twelve Data with a free API key, searchable and chartable like any other market.
-- **Forex, metals and index CFDs** through Oanda or Tiingo, in charts, symbol search and watchlists. Oanda needs your account ID and access token, of a live or a practice account; Tiingo needs your own free API token.
-- **Vietnamese shares and indices** (HOSE, HNX and UPCOM) and the VN30 and VN100 index futures from Vietcap, with no key.
-- **Forex, metals, oil, indices, US shares, crypto and Turkish bazaar gold** from [biquote](https://biquote.io), with no key and nothing to set up. Prices are indicative and the chart history is short.
-- **Your own data** as ordinary markets: files, web APIs, streams and SQLite databases, or values pushed from a script, as `CUSTOM:` symbols.
-- **MetaTrader 5** prices from your own broker (forex, metals, indices, shares), through the free [DegenView MT5 Bridge](https://github.com/degenview/mt5-bridge) for Windows. [Setup](https://docs.degenview.app/markets/metatrader).
-- **Prediction markets** from Polymarket and Kalshi, charted as probabilities.
-- **Market-wide gauges** such as Crypto Fear and Greed and Altcoin Season.
-- **Live prices** streamed in real time, with watchlists and a quick symbol search on `⌘K` or `Ctrl+K`.
+1. **Session cookies (`sessionid` + optional `sessionid_sign`):** Exchanges your active web session against `https://www.tradingview.com/chart/` for your account's live `auth_token`, username, and plan tier, then connects to `wss://prodata.tradingview.com/socket.io/websocket`. If TradingView serves a bot or Cloudflare challenge, BloodView fails cleanly and asks for a direct `auth_token` instead of attempting to bypass it.
+2. **Direct `auth_token` JWT:** Connects straight to `wss://prodata.tradingview.com/socket.io/websocket` with your token.
+3. **Anonymous fallback:** Uses `unauthorized_user_token` on `wss://data.tradingview.com/socket.io/websocket` (free/delayed feed).
 
-### Charting
+Configure credentials in the in-app TradingView Settings modal (saved to the macOS Keychain under service `dev.bloodview.tradingview`) or override them with environment variables:
 
-- **18 chart types** including Candles, Heikin Ashi, Renko, Kagi, Line Break and Point and Figure.
-- **80+ drawing tools**: trend lines, channels, Fibonacci, Gann, chart patterns, Elliott waves, position and forecast tools, notes and more.
-- **25+ indicators** with a searchable picker and live previews.
-- **Compare** any number of markets on one chart, in percent or log scale.
-- **Flexible layouts**: grids of charts, colour-linked tabs, saved layouts and chart templates.
-- **Bar replay**: step back in time and trade the market again with no lookahead.
-- **Screenshot Studio** for sharp chart images you can copy, save or share.
-
-### Pine Script
-
-Write TradingView-style Pine Script v6 and run it locally. Nothing is uploaded.
-
-- **Other markets by TradingView-style names**: `request.security` reads `CRYPTOCAP:TOTAL`, `NASDAQ:AAPL` or `BINANCE:ETHUSDT`.
-- **Pine Studio** with a script library, a smart editor and a live preview chart.
-- **Step debugger** and **profiler** to find bugs and slow lines fast.
-- **20 bundled Pine indicators** such as Ichimoku Cloud, MACD, VWAP and Stochastic.
-- **Vibe-code your indicators.** Describe what you want in plain English and the AI assistant writes, compiles and fixes the script for you, using your own API key.
-- **Editor themes** to match your taste.
-
-| Step debugger | Profiler |
-| :---: | :---: |
-| ![Pine Studio paused on a breakpoint, with variables, watches and the call stack](assets/screenshots/pine-debugger.png) | ![Pine Studio profiler showing per-line time bars and the hottest lines and blocks](assets/screenshots/pine-profiler.png) |
-
-### Alerts
-
-- **Price alerts** that cross above or below a level, once or repeating.
-- **Pine alerts** fired by your own scripts.
-- **Notifications** in the app and on your desktop, plus **webhooks** to reach other tools.
-- **Background alerts on macOS**, even after you quit the app.
-
-### Trading and portfolio
-
-- **Paper trading** with market, limit and stop orders, shown right on the chart.
-- **Portfolios** with a transaction ledger, profit and loss, allocation and history.
-- **Multiple currencies**: USD, EUR, GBP, JPY, CHF and BTC.
-- **CSV import and export**, including CoinMarketCap exports.
-
-### MCP server
-
-Let an AI assistant or automation tool work with DegenView through the [Model Context Protocol](https://modelcontextprotocol.io).
-
-- **Read** charts, candles, indicator values, quotes, company fundamentals, watchlists and portfolios.
-- **Change** charts, timeframes, indicators, drawings and watchlists.
-- **Vibe-code from your own AI tool**: write Pine scripts, check them and put them on a chart.
-- **Manage** price alerts and paper trades.
-- **Stay in control**: off by default, local only and permission based. Deletes and orders wait for your approval in the app.
-
-### Extras
-
-- **Session statistics** that show how often gaps fill, prior-day levels break and weekdays behave, with sample sizes.
-- **Light and dark themes**, and sessions that come back as you left them.
-
-## Download
-
-Get the latest build from the [releases page](https://github.com/degenview/degenview/releases) or pick your platform.
-
-| Platform | Install |
-| --- | --- |
-| **macOS** (Apple Silicon) | Open the `.dmg` and drag DegenView to Applications, or use Homebrew |
-| **Windows** (x64 and ARM64) | Run the `-setup.exe`, or unzip the portable `.zip` |
-| **Linux** (x64 and arm64) | Use the `.tar.gz` or the Flatpak bundle |
-
-DegenView updates itself from inside the app.
-
-<details>
-<summary>Homebrew</summary>
-
-```bash
-brew install --cask degenview/degenview/degenview      # latest final release
-brew install --cask degenview/degenview/degenview@rc   # latest release candidate
+```sh
+export BLOODVIEW_TV_SESSIONID="your_sessionid"
+export BLOODVIEW_TV_SESSIONID_SIGN="your_sessionid_sign"   # optional
+export BLOODVIEW_TV_AUTH_TOKEN="your_auth_token_jwt"       # alternative to cookies
+export BLOODVIEW_NO_KEYCHAIN=1                             # disable Keychain for dev/tests
 ```
 
-</details>
+Live symbol search uses TradingView's symbol search v3 REST endpoint, alongside public Binance and Yahoo Finance fallbacks.
 
-<details>
-<summary>Linux notes</summary>
+## Planned & In-Progress Features
 
-Unpack the tarball and add a launcher and icon:
+BloodView is currently being built out across staged Blood workspace waves:
 
-```bash
-install -Dm755 degenview "$HOME/.local/bin/degenview"
-install -Dm644 degenview.png "$HOME/.local/share/icons/hicolor/512x512/apps/degenview.png"
-install -Dm644 degenview.desktop "$HOME/.local/share/applications/degenview.desktop"
+- **Charting:** Candles, Hollow Candles, Heikin Ashi, OHLC Bars, Line, Area, and Renko charts; multi-pane layouts (`1x1`, `1x2`, `2x1`, `2x2`); TradingView-style price and time axes; Trendline, Horizontal Line, Fibonacci Retracement, and Price Range drawings.
+- **Indicators & Pine Script:** Built-in SMA, EMA, Bollinger Bands, VWAP, RSI, MACD, ATR, and Volume indicators, plus a local Pine Script v6 subset engine.
+- **Live Workflows:** Streaming watchlists (`qsd` ticks), price alerts (cross above, cross below, crossing), and paper trading with live unrealized PnL.
+- **Native Desktop Shell:** GPU triangle-mesh rendering via `v.tris` (no `v.canvas` triangle cap), `⌘K` symbol picker, TradingView Settings modal, Pine Studio drawer, and `--smoke-tv <SYMBOL>` headless CLI check.
+
+## Workspace Architecture
+
+| Package | Role | Host Capabilities |
+| --- | --- | --- |
+| `pkg/market-core` | Core market types (`DataSource`, `Timeframe`, `SymbolId`, `Kline`, `Quote`, `Listing`, `TvCredentials`), UTC calendar, price formatting | none |
+| `pkg/bars` | Chart bar transforms (`ChartKind`, Heikin Ashi, Renko, timeframe resampling) | none |
+| `pkg/chart-core` | Viewport transforms, TradingView-style price and time axes, multi-pane grid layout, drawings | none |
+| `pkg/indicators` | Technical indicators and local Pine Script v6 subset lexer/parser/evaluator | none |
+| `pkg/alert-core` | Alert evaluation rules and paper trading account/position engine | none |
+| `pkg/tradingview` | Socket.IO framing, RPC protocol, subscription auth, symbol search v3, live WebSocket worker | `.Clock .Fs .Net .Process .Random .Scheduler` |
+| `pkg/market` | Binance/Yahoo fallbacks and unified background `MarketHub` | `.Clock .Fs .Net .Process .Random .Scheduler` |
+| `pkg/store` | Parameterized SQLite persistence (`bsqlite`) and macOS Keychain credential store (`ui.desktop`) | `.Clock .Db .Env .Fs .Stdio` |
+| `app` | Native macOS Metal desktop application (`bloodview`) and CLI smoke test | full host + `ui` / `ui.app` / `ui.desktop` |
+
+## Build & Test
+
+BloodView targets Blood `0.0.22` on macOS Apple Silicon (Xcode Command Line Tools required). Set up the toolchain and run:
+
+```sh
+# Install Blood 0.0.22 (or point BLOOD at an existing v0.0.22 binary)
+export BLOOD=/path/to/blood
+export BLOOD_TOOLCHAIN=local
+export BLOOD_PKG_CACHE="$PWD/.blood-cache"
+
+# Lock deps, check, test, and lint the workspace
+"$BLOOD" pkg lock
+"$BLOOD" check
+"$BLOOD" test
+"$BLOOD" lint
+
+# Build the native macOS arm64 binary (once the app wave is complete)
+"$BLOOD" build bloodview.main -o target/bloodview
+
+# Run a live TradingView connectivity smoke check
+./target/bloodview --smoke-tv NASDAQ:AAPL
 ```
-
-Or install the sandboxed Flatpak:
-
-```bash
-flatpak install --user DegenView-<tag>-linux-<x64|arm64>.flatpak
-flatpak run es.nico.degenview
-```
-
-Flatpak bundles do not update themselves, so download the next one from the releases page.
-Linux needs glibc 2.35 or newer. On an older distro, use the Flatpak.
-
-</details>
-
-<details>
-<summary>Windows notes</summary>
-
-The installer needs no admin rights and keeps your data when you remove it. It is not signed yet,
-so SmartScreen may ask you to approve the first launch.
-
-</details>
-
-Want to build it yourself? See [BUILDING.md](BUILDING.md).
-
-## Learn more
-
-- [User guide](https://docs.degenview.app) for markets, charts, Pine Studio, alerts and more
-- [BUILDING.md](BUILDING.md) to build from source and package a release
-- [Architecture](docs/architecture.md) for contributors
-
-DegenView is an independent project and is not affiliated with TradingView.
-
-## Star History
-
-<a href="https://www.star-history.com/?repos=degenview%2Fdegenview&type=date&legend=top-right">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=degenview/degenview&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=degenview/degenview&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=degenview/degenview&type=date&legend=bottom-right" />
- </picture>
-</a>
 
 ## License
 
-DegenView is licensed under the [GNU General Public License v3.0 only](LICENSE.md) (`GPL-3.0-only`).
-The fonts built into the app keep their own licences, see [Licensing](docs/licensing.md).
+Licensed under the **MIT + NO CLAUDE License (MITNC-1.0)** (`LicenseRef-MITNC-1.0`). See [LICENSE.md](LICENSE.md).
+
+---
+
+Originally forked from and inspired by [DegenView](https://github.com/degenview/degenview).
