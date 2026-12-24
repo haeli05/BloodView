@@ -1,0 +1,152 @@
+namespace indicators
+
+@derive(Copy, Eq, Show) pub enum PineTokenKind { Ident, Int, Float, Str, HexColor, Plus, Minus, Star, Slash, EqEq, NotEq, Lt, LtEq, Gt, GtEq, Question, Colon, Assign, Comma, LParen, RParen, LBracket, RBracket, Newline, Eof }
+
+pub struct PineToken { pub kind: PineTokenKind, pub text: str, pub line: u64 }
+
+fn is_digit_b(b: u8) -> bool { b >= 48 && b <= 57 }
+fn is_hex_b(b: u8) -> bool { is_digit_b(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102) }
+fn is_ident_start_b(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 }
+fn is_ident_char_b(b: u8) -> bool { is_ident_start_b(b) || is_digit_b(b) }
+
+pub fn tokenize_pine(src: str) -> Vec<PineToken> {
+    let toks: Vec<PineToken> = []
+    let n: u64 = src.len()
+    let i: u64 = 0
+    let line_no: u64 = 1
+    while i < n {
+        let b: u8 = src.byte(i)
+        if b == 10 {
+            toks.push(PineToken { kind: PineTokenKind.Newline, text: "\n", line: line_no })
+            line_no += 1
+            i += 1
+            continue
+        }
+        if b == 13 || b == 32 || b == 9 {
+            i += 1
+            continue
+        }
+        if b == 47 && i + 1 < n && src.byte(i + 1) == 47 {
+            while i < n && src.byte(i) != 10 {
+                i += 1
+            }
+            continue
+        }
+        if b == 34 || b == 39 {
+            let quote: u8 = b
+            let bytes = std.bytes.Bytes.new()
+            i += 1
+            while i < n && src.byte(i) != quote {
+                if src.byte(i) == 92 && i + 1 < n {
+                    let e: u8 = src.byte(i + 1)
+                    if e == 110 { bytes.push_byte(10) } else if e == 116 { bytes.push_byte(9) } else { bytes.push_byte(e) }
+                    i += 2
+                } else {
+                    bytes.push_byte(src.byte(i))
+                    i += 1
+                }
+            }
+            if i < n { i += 1 }
+            let text: str = try { bytes.to_str()? } catch { std.Malformed { .. } => "" }
+            toks.push(PineToken { kind: PineTokenKind.Str, text: text, line: line_no })
+            continue
+        }
+        if b == 35 {
+            let start: u64 = i + 1
+            let j: u64 = i + 1
+            while j < n && is_hex_b(src.byte(j)) {
+                j += 1
+            }
+            if j > start {
+                toks.push(PineToken { kind: PineTokenKind.HexColor, text: src[start..j].clone(), line: line_no })
+            }
+            i = j
+            continue
+        }
+        if is_digit_b(b) {
+            let start: u64 = i
+            while i < n && is_digit_b(src.byte(i)) {
+                i += 1
+            }
+            let is_float: bool = false
+            if i + 1 < n && src.byte(i) == 46 && is_digit_b(src.byte(i + 1)) {
+                is_float = true
+                i += 1
+                while i < n && is_digit_b(src.byte(i)) {
+                    i += 1
+                }
+            }
+            if is_float {
+                toks.push(PineToken { kind: PineTokenKind.Float, text: src[start..i].clone(), line: line_no })
+            } else {
+                toks.push(PineToken { kind: PineTokenKind.Int, text: src[start..i].clone(), line: line_no })
+            }
+            continue
+        }
+        if is_ident_start_b(b) {
+            let start: u64 = i
+            while i < n && is_ident_char_b(src.byte(i)) {
+                i += 1
+            }
+            while i + 1 < n && src.byte(i) == 46 && is_ident_start_b(src.byte(i + 1)) {
+                i += 1
+                while i < n && is_ident_char_b(src.byte(i)) {
+                    i += 1
+                }
+            }
+            toks.push(PineToken { kind: PineTokenKind.Ident, text: src[start..i].clone(), line: line_no })
+            continue
+        }
+        match b {
+            43 => { toks.push(PineToken { kind: PineTokenKind.Plus, text: "+", line: line_no }); i += 1 }
+            45 => { toks.push(PineToken { kind: PineTokenKind.Minus, text: "-", line: line_no }); i += 1 }
+            42 => { toks.push(PineToken { kind: PineTokenKind.Star, text: "*", line: line_no }); i += 1 }
+            63 => { toks.push(PineToken { kind: PineTokenKind.Question, text: "?", line: line_no }); i += 1 }
+            44 => { toks.push(PineToken { kind: PineTokenKind.Comma, text: ",", line: line_no }); i += 1 }
+            40 => { toks.push(PineToken { kind: PineTokenKind.LParen, text: "(", line: line_no }); i += 1 }
+            41 => { toks.push(PineToken { kind: PineTokenKind.RParen, text: ")", line: line_no }); i += 1 }
+            91 => { toks.push(PineToken { kind: PineTokenKind.LBracket, text: "[", line: line_no }); i += 1 }
+            93 => { toks.push(PineToken { kind: PineTokenKind.RBracket, text: "]", line: line_no }); i += 1 }
+            47 => { toks.push(PineToken { kind: PineTokenKind.Slash, text: "/", line: line_no }); i += 1 }
+            58 => { toks.push(PineToken { kind: PineTokenKind.Colon, text: ":", line: line_no }); i += 1 }
+            61 => {
+                if i + 1 < n && src.byte(i + 1) == 61 {
+                    toks.push(PineToken { kind: PineTokenKind.EqEq, text: "==", line: line_no })
+                    i += 2
+                } else {
+                    toks.push(PineToken { kind: PineTokenKind.Assign, text: "=", line: line_no })
+                    i += 1
+                }
+            }
+            33 => {
+                if i + 1 < n && src.byte(i + 1) == 61 {
+                    toks.push(PineToken { kind: PineTokenKind.NotEq, text: "!=", line: line_no })
+                    i += 2
+                } else {
+                    i += 1
+                }
+            }
+            60 => {
+                if i + 1 < n && src.byte(i + 1) == 61 {
+                    toks.push(PineToken { kind: PineTokenKind.LtEq, text: "<=", line: line_no })
+                    i += 2
+                } else {
+                    toks.push(PineToken { kind: PineTokenKind.Lt, text: "<", line: line_no })
+                    i += 1
+                }
+            }
+            62 => {
+                if i + 1 < n && src.byte(i + 1) == 61 {
+                    toks.push(PineToken { kind: PineTokenKind.GtEq, text: ">=", line: line_no })
+                    i += 2
+                } else {
+                    toks.push(PineToken { kind: PineTokenKind.Gt, text: ">", line: line_no })
+                    i += 1
+                }
+            }
+            _ => { i += 1 }
+        }
+    }
+    toks.push(PineToken { kind: PineTokenKind.Eof, text: "", line: line_no })
+    toks
+}

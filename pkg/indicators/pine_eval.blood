@@ -1,0 +1,717 @@
+namespace indicators
+
+pub struct PineOutput { pub title: str, pub overlay: bool, pub plots: Vec<PlotSeries>, pub errors: Vec<str> }
+
+@derive(Copy, Eq, Show) enum PineValue { Num(f64), Bool(bool) }
+
+struct EnvEntry { name: str, series: Vec<Option<PineValue>> }
+
+fn clone_opt_series(s: [Option<PineValue>]) -> Vec<Option<PineValue>> {
+    let out: Vec<Option<PineValue>> = []
+    for v in s {
+        out.push(v)
+    }
+    out
+}
+
+fn opt_f64_series_to_pine(s: [Option<f64>]) -> Vec<Option<PineValue>> {
+    let out: Vec<Option<PineValue>> = []
+    for v in s {
+        match v {
+            .Some(x) => out.push(.Some(PineValue.Num(x)))
+            .None => out.push(.None)
+        }
+    }
+    out
+}
+
+fn positional_args(args: Vec<PineCallArg>) -> Vec<PineExpr> {
+    let out: Vec<PineExpr> = []
+    let i: u64 = 0
+    while i < args.len() {
+        match args.get_cloned(i) {
+            .Some(arg) => match arg.name {
+                .None => out.push(arg.value)
+                .Some(_) => {}
+            }
+            .None => {}
+        }
+        i += 1
+    }
+    out
+}
+
+fn scalar_to_u64(v: Option<PineValue>) -> Option<u64> {
+    match v {
+        .Some(PineValue.Num(x)) => {
+            if market_core.is_finite_f64(x) && x >= 0.0 { .Some(x.to_u64()) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+fn series_to_opt_f64(series: [Option<PineValue>], mut errors: Vec<str>) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    let reported: bool = false
+    for v in series {
+        match v {
+            .Some(PineValue.Num(x)) => {
+                if market_core.is_finite_f64(x) { out.push(.Some(x)) } else { out.push(.None) }
+            }
+            .Some(PineValue.Bool(_)) => {
+                if !reported {
+                    errors.push("type error: expected a number")
+                    reported = true
+                }
+                out.push(.None)
+            }
+            .None => out.push(.None)
+        }
+    }
+    out
+}
+
+fn hex_digit_val(b: u8) -> Option<u64> {
+    if b >= 48 && b <= 57 { .Some((b - 48).to_u64()) }
+    else if b >= 65 && b <= 70 { .Some((b - 55).to_u64()) }
+    else if b >= 97 && b <= 102 { .Some((b - 87).to_u64()) }
+    else { .None }
+}
+
+fn color_from_hex(text: str) -> Option<u32> {
+    if text.len() != 6 {
+        return .None
+    }
+    let value: u32 = 0
+    let i: u64 = 0
+    while i < 6 {
+        match hex_digit_val(text.byte(i)) {
+            .Some(d) => value = value * 16 + d.to_u32()
+            .None => return .None
+        }
+        i += 1
+    }
+    .Some((value << 8) | 255)
+}
+
+fn color_from_name(name: str) -> Option<u32> {
+    if name == "color.red" { .Some(4278190335) }
+    else if name == "color.green" { .Some(16711935) }
+    else if name == "color.blue" { .Some(65535) }
+    else if name == "color.orange" { .Some(4278255615) }
+    else if name == "color.purple" { .Some(3368601919) }
+    else if name == "color.yellow" { .Some(4294901761) }
+    else if name == "color.white" { .Some(4294967295) }
+    else if name == "color.aqua" { .Some(16777215) }
+    else if name == "color.gray" { .Some(2155900927) }
+    else { .None }
+}
+
+fn eval_color_expr(expr: PineExpr) -> Option<u32> {
+    match expr {
+        PineExpr.Ident(name) => color_from_name(name)
+        PineExpr.HexColor(text) => color_from_hex(text)
+        _ => .None
+    }
+}
+
+fn eval_scalar_expr(move expr: PineExpr, env: [EnvEntry], bars: [market_core.Kline], mut errors: Vec<str>) -> Option<PineValue> fails { std.NotFound } {
+    let series: Vec<Option<PineValue>> = eval_expr(move expr, env, bars, mut errors)?
+    if series.len() == 0 {
+        return .None
+    }
+    let first = series[0]
+    let all_same: bool = true
+    for v in series {
+        match (first, v) {
+            (.Some(PineValue.Num(a)), .Some(PineValue.Num(b))) => { if a != b { all_same = false } }
+            (.Some(PineValue.Bool(a)), .Some(PineValue.Bool(b))) => { if a != b { all_same = false } }
+            (.None, .None) => {}
+            _ => all_same = false
+        }
+    }
+    if !all_same {
+        errors.push("error: expression is not constant")
+        return .None
+    }
+    first
+}
+
+fn builtin_series(name: str, bars: [market_core.Kline]) -> Option<Vec<Option<PineValue>>> {
+    if name == "open" || name == "high" || name == "low" || name == "close" || name == "volume" {
+        let out: Vec<Option<PineValue>> = []
+        for bar in bars {
+            let x: f64 = match name {
+                "open" => bar.open
+                "high" => bar.high
+                "low" => bar.low
+                "close" => bar.close
+                _ => bar.volume
+            }
+            if market_core.is_finite_f64(x) { out.push(.Some(PineValue.Num(x))) } else { out.push(.None) }
+        }
+        .Some(out)
+    } else if name == "hl2" || name == "hlc3" || name == "ohlc4" {
+        let out: Vec<Option<PineValue>> = []
+        for bar in bars {
+            let ok: bool = market_core.is_finite_f64(bar.high) && market_core.is_finite_f64(bar.low)
+                && market_core.is_finite_f64(bar.close) && (name != "ohlc4" || market_core.is_finite_f64(bar.open))
+            if !ok {
+                out.push(.None)
+            } else if name == "hl2" {
+                out.push(.Some(PineValue.Num((bar.high + bar.low) / 2.0)))
+            } else if name == "hlc3" {
+                out.push(.Some(PineValue.Num((bar.high + bar.low + bar.close) / 3.0)))
+            } else {
+                out.push(.Some(PineValue.Num((bar.open + bar.high + bar.low + bar.close) / 4.0)))
+            }
+        }
+        .Some(out)
+    } else if name == "bar_index" {
+        let out: Vec<Option<PineValue>> = []
+        let idx: u64 = 0
+        for _ in bars {
+            out.push(.Some(PineValue.Num(idx.to_f64())))
+            idx += 1
+        }
+        .Some(out)
+    } else if name == "time" {
+        let out: Vec<Option<PineValue>> = []
+        for bar in bars {
+            out.push(.Some(PineValue.Num(bar.open_time_ms.to_f64())))
+        }
+        .Some(out)
+    } else if name == "ta.vwap" {
+        .Some(opt_f64_series_to_pine(vwap(bars)))
+    } else {
+        .None
+    }
+}
+
+fn const_series(v: Option<PineValue>, n: u64) -> Vec<Option<PineValue>> {
+    let out: Vec<Option<PineValue>> = []
+    let i: u64 = 0
+    while i < n {
+        out.push(v)
+        i += 1
+    }
+    out
+}
+
+fn all_none_series(n: u64) -> Vec<Option<PineValue>> {
+    let out: Vec<Option<PineValue>> = []
+    let i: u64 = 0
+    while i < n {
+        out.push(.None)
+        i += 1
+    }
+    out
+}
+
+fn eval_expr(move expr: PineExpr, env: [EnvEntry], bars: [market_core.Kline], mut errors: Vec<str>) -> Vec<Option<PineValue>> fails { std.NotFound } {
+    let n: u64 = bars.len()
+    match move expr {
+        PineExpr.Int(v) => const_series(.Some(PineValue.Num(v.to_f64())), n)
+        PineExpr.Float(v) => const_series(.Some(PineValue.Num(v)), n)
+        PineExpr.Bool(v) => const_series(.Some(PineValue.Bool(v)), n)
+        PineExpr.Na => all_none_series(n)
+        PineExpr.Str(_) => { errors.push("error: unexpected string value"); all_none_series(n) }
+        PineExpr.HexColor(_) => { errors.push("error: unexpected color value"); all_none_series(n) }
+        PineExpr.Ident(name) => {
+            let found: Option<Vec<Option<PineValue>>> = .None
+            for entry in env {
+                if entry.name == name {
+                    found = .Some(clone_opt_series(entry.series))
+                    break
+                }
+            }
+            match found {
+                .Some(s) => s
+                .None => {
+                    match builtin_series(name, bars) {
+                        .Some(s) => s
+                        .None => {
+                            let msg: str = "unknown identifier: "
+                            msg.push(name)
+                            errors.push(msg)
+                            all_none_series(n)
+                        }
+                    }
+                }
+            }
+        }
+        PineExpr.Unary { op, operand } => {
+            let sub = std.Vec.take(mut operand, 0)?
+            let series: Vec<Option<PineValue>> = eval_expr(move sub, env, bars, mut errors)?
+            let out: Vec<Option<PineValue>> = []
+            let reported: bool = false
+            for v in series {
+                if op == "-" {
+                    match v {
+                        .Some(PineValue.Num(x)) => {
+                            if market_core.is_finite_f64(-x) { out.push(.Some(PineValue.Num(-x))) } else { out.push(.None) }
+                        }
+                        .Some(PineValue.Bool(_)) => {
+                            if !reported { errors.push("type error: cannot negate a boolean"); reported = true }
+                            out.push(.None)
+                        }
+                        .None => out.push(.None)
+                    }
+                } else {
+                    match v {
+                        .Some(PineValue.Bool(b)) => out.push(.Some(PineValue.Bool(!b)))
+                        .Some(PineValue.Num(_)) => {
+                            if !reported { errors.push("type error: 'not' expects a boolean"); reported = true }
+                            out.push(.None)
+                        }
+                        .None => out.push(.None)
+                    }
+                }
+            }
+            out
+        }
+        PineExpr.Binary { op, left, right } => {
+            let le = std.Vec.take(mut left, 0)?
+            let re = std.Vec.take(mut right, 0)?
+            let ls: Vec<Option<PineValue>> = eval_expr(move le, env, bars, mut errors)?
+            let rs: Vec<Option<PineValue>> = eval_expr(move re, env, bars, mut errors)?
+            let out: Vec<Option<PineValue>> = []
+            let reported: bool = false
+            let i: u64 = 0
+            while i < n {
+                let a: Option<PineValue> = if i < ls.len() { ls[i] } else { .None }
+                let b: Option<PineValue> = if i < rs.len() { rs[i] } else { .None }
+                if op == "+" || op == "-" || op == "*" || op == "/" {
+                    match (a, b) {
+                        (.Some(PineValue.Num(x)), .Some(PineValue.Num(y))) => {
+                            if op == "/" && y == 0.0 {
+                                out.push(.None)
+                            } else {
+                                let r: f64 = if op == "+" { x + y } else if op == "-" { x - y } else if op == "*" { x * y } else { x / y }
+                                if market_core.is_finite_f64(r) { out.push(.Some(PineValue.Num(r))) } else { out.push(.None) }
+                            }
+                        }
+                        (.None, _) | (_, .None) => out.push(.None)
+                        _ => {
+                            if !reported { errors.push("type error: arithmetic expects numbers"); reported = true }
+                            out.push(.None)
+                        }
+                    }
+                } else if op == "==" || op == "!=" {
+                    match (a, b) {
+                        (.Some(PineValue.Num(x)), .Some(PineValue.Num(y))) => out.push(.Some(PineValue.Bool(if op == "==" { x == y } else { x != y })))
+                        (.Some(PineValue.Bool(x)), .Some(PineValue.Bool(y))) => out.push(.Some(PineValue.Bool(if op == "==" { x == y } else { x != y })))
+                        (.None, _) | (_, .None) => out.push(.None)
+                        _ => {
+                            if !reported { errors.push("type error: comparison operands do not match"); reported = true }
+                            out.push(.None)
+                        }
+                    }
+                } else if op == "<" || op == "<=" || op == ">" || op == ">=" {
+                    match (a, b) {
+                        (.Some(PineValue.Num(x)), .Some(PineValue.Num(y))) => {
+                            let r: bool = if op == "<" { x < y } else if op == "<=" { x <= y } else if op == ">" { x > y } else { x >= y }
+                            out.push(.Some(PineValue.Bool(r)))
+                        }
+                        (.None, _) | (_, .None) => out.push(.None)
+                        _ => {
+                            if !reported { errors.push("type error: comparison expects numbers"); reported = true }
+                            out.push(.None)
+                        }
+                    }
+                } else if op == "and" || op == "or" {
+                    match (a, b) {
+                        (.Some(PineValue.Bool(x)), .Some(PineValue.Bool(y))) => out.push(.Some(PineValue.Bool(if op == "and" { x && y } else { x || y })))
+                        (.None, _) | (_, .None) => out.push(.None)
+                        _ => {
+                            if !reported { errors.push("type error: logic expects booleans"); reported = true }
+                            out.push(.None)
+                        }
+                    }
+                } else {
+                    out.push(.None)
+                }
+                i += 1
+            }
+            out
+        }
+        PineExpr.Ternary { cond, then_expr, else_expr } => {
+            let ce = std.Vec.take(mut cond, 0)?
+            let te = std.Vec.take(mut then_expr, 0)?
+            let ee = std.Vec.take(mut else_expr, 0)?
+            let cs: Vec<Option<PineValue>> = eval_expr(move ce, env, bars, mut errors)?
+            let ts: Vec<Option<PineValue>> = eval_expr(move te, env, bars, mut errors)?
+            let es: Vec<Option<PineValue>> = eval_expr(move ee, env, bars, mut errors)?
+            let out: Vec<Option<PineValue>> = []
+            let i: u64 = 0
+            while i < n {
+                let c: Option<PineValue> = if i < cs.len() { cs[i] } else { .None }
+                match c {
+                    .Some(PineValue.Bool(true)) => out.push(if i < ts.len() { ts[i] } else { .None })
+                    .Some(PineValue.Bool(false)) => out.push(if i < es.len() { es[i] } else { .None })
+                    .Some(PineValue.Num(_)) => { errors.push("type error: ternary condition expects a boolean"); out.push(.None) }
+                    .None => out.push(.None)
+                }
+                i += 1
+            }
+            out
+        }
+        PineExpr.Index { base, index } => {
+            let be = std.Vec.take(mut base, 0)?
+            let ie = std.Vec.take(mut index, 0)?
+            let shift = eval_scalar_expr(ie, env, bars, mut errors)?
+            let series: Vec<Option<PineValue>> = eval_expr(move be, env, bars, mut errors)?
+            match shift {
+                .Some(PineValue.Num(x)) => {
+                    if !market_core.is_finite_f64(x) || x < 0.0 || x != x.to_u64().to_f64() {
+                        errors.push("error: invalid history index")
+                        all_none_series(n)
+                    } else {
+                        let sh: u64 = x.to_u64()
+                        let out: Vec<Option<PineValue>> = []
+                        let i: u64 = 0
+                        while i < n {
+                            if i < sh || i - sh >= series.len() { out.push(.None) } else { out.push(series[i - sh]) }
+                            i += 1
+                        }
+                        out
+                    }
+                }
+                _ => { errors.push("error: history index must be a non-negative integer"); all_none_series(n) }
+            }
+        }
+        PineExpr.Call { name, args } => {
+            if name == "input.int" || name == "input.float" {
+                let pos: Vec<PineExpr> = positional_args(args)
+                if pos.len() == 0 {
+                    const_series(.Some(PineValue.Num(0.0)), n)
+                } else {
+                    let v = eval_scalar_expr(std.Vec.take(mut pos, 0)?, env, bars, mut errors)?
+                    match v {
+                        .Some(PineValue.Num(x)) => const_series(.Some(PineValue.Num(x.to_i64().to_f64())), n)
+                        .Some(PineValue.Bool(_)) => { errors.push("error: input default must be a number"); const_series(.Some(PineValue.Num(0.0)), n) }
+                        .None => const_series(.Some(PineValue.Num(0.0)), n)
+                    }
+                }
+            } else if name == "nz" {
+                let pos: Vec<PineExpr> = positional_args(args)
+                if pos.len() == 0 {
+                    errors.push("error: nz() requires an argument")
+                    all_none_series(n)
+                } else {
+                    let series: Vec<Option<PineValue>> = eval_expr(move std.Vec.take(mut pos, 0)?, env, bars, mut errors)?
+                    let out: Vec<Option<PineValue>> = []
+                    for v in series {
+                        match v {
+                            .Some(PineValue.Num(x)) => out.push(.Some(PineValue.Num(x)))
+                            .Some(PineValue.Bool(_)) => { errors.push("type error: nz() expects a number"); out.push(.None) }
+                            .None => out.push(.Some(PineValue.Num(0.0)))
+                        }
+                    }
+                    out
+                }
+            } else if name == "math.abs" {
+                let pos: Vec<PineExpr> = positional_args(args)
+                if pos.len() == 0 {
+                    errors.push("error: math.abs() requires an argument")
+                    all_none_series(n)
+                } else {
+                    let series: Vec<Option<PineValue>> = eval_expr(move std.Vec.take(mut pos, 0)?, env, bars, mut errors)?
+                    let out: Vec<Option<PineValue>> = []
+                    for v in series {
+                        match v {
+                            .Some(PineValue.Num(x)) => out.push(.Some(PineValue.Num(x.abs())))
+                            .Some(PineValue.Bool(_)) => { errors.push("type error: math.abs() expects a number"); out.push(.None) }
+                            .None => out.push(.None)
+                        }
+                    }
+                    out
+                }
+            } else if name == "math.max" || name == "math.min" {
+                let pos: Vec<PineExpr> = positional_args(args)
+                if pos.len() < 2 {
+                    errors.push("error: math.max()/math.min() require two arguments")
+                    all_none_series(n)
+                } else {
+                    let b_expr = std.Vec.take(mut pos, 1)?
+                    let a_expr = std.Vec.take(mut pos, 0)?
+                    let aseries: Vec<Option<PineValue>> = eval_expr(move a_expr, env, bars, mut errors)?
+                    let bseries: Vec<Option<PineValue>> = eval_expr(move b_expr, env, bars, mut errors)?
+                    let out: Vec<Option<PineValue>> = []
+                    let i: u64 = 0
+                    while i < n {
+                        let a: Option<PineValue> = if i < aseries.len() { aseries[i] } else { .None }
+                        let b: Option<PineValue> = if i < bseries.len() { bseries[i] } else { .None }
+                        match (a, b) {
+                            (.Some(PineValue.Num(x)), .Some(PineValue.Num(y))) => {
+                                out.push(.Some(PineValue.Num(if name == "math.max" { if x > y { x } else { y } } else { if x < y { x } else { y } })))
+                            }
+                            (.None, _) | (_, .None) => out.push(.None)
+                            _ => out.push(.None)
+                        }
+                        i += 1
+                    }
+                    out
+                }
+            } else if name == "ta.vwap" {
+                opt_f64_series_to_pine(vwap(bars))
+            } else if name == "ta.macd" || name == "ta.bb" {
+                errors.push("error: ta.macd/ta.bb returns multiple values and needs tuple destructuring")
+                all_none_series(n)
+            } else if name == "ta.atr" {
+                let pos: Vec<PineExpr> = positional_args(args)
+                if pos.len() == 0 {
+                    errors.push("error: ta.atr() requires a period")
+                    all_none_series(n)
+                } else {
+                    let period = scalar_to_u64(eval_scalar_expr(std.Vec.take(mut pos, 0)?, env, bars, mut errors)?)
+                    match period {
+                        .Some(p) => opt_f64_series_to_pine(atr(bars, p))
+                        .None => { errors.push("error: ta.atr() period must be a non-negative integer"); all_none_series(n) }
+                    }
+                }
+            } else if name == "ta.crossover" || name == "ta.crossunder" {
+                let pos: Vec<PineExpr> = positional_args(args)
+                if pos.len() < 2 {
+                    errors.push("error: ta.crossover/ta.crossunder require two arguments")
+                    all_none_series(n)
+                } else {
+                    let b_expr = std.Vec.take(mut pos, 1)?
+                    let a_expr = std.Vec.take(mut pos, 0)?
+                    let aseries: Vec<Option<PineValue>> = eval_expr(move a_expr, env, bars, mut errors)?
+                    let bseries: Vec<Option<PineValue>> = eval_expr(move b_expr, env, bars, mut errors)?
+                    let ao: Vec<Option<f64>> = series_to_opt_f64(aseries, mut errors)
+                    let bo: Vec<Option<f64>> = series_to_opt_f64(bseries, mut errors)
+                    let crossed: Vec<bool> = if name == "ta.crossover" { crossover(ao, bo) } else { crossunder(ao, bo) }
+                    let out: Vec<Option<PineValue>> = []
+                    for c in crossed {
+                        out.push(.Some(PineValue.Bool(c)))
+                    }
+                    while out.len() < n {
+                        out.push(.None)
+                    }
+                    out
+                }
+            } else if name == "ta.sma" || name == "ta.ema" || name == "ta.rma" || name == "ta.wma" || name == "ta.stdev" || name == "ta.highest" || name == "ta.lowest" || name == "ta.rsi" {
+                let pos: Vec<PineExpr> = positional_args(args)
+                if pos.len() < 2 {
+                    errors.push("error: ta function requires a source and a period")
+                    all_none_series(n)
+                } else {
+                    let src_series: Vec<Option<PineValue>> = eval_expr(move std.Vec.take(mut pos, 0)?, env, bars, mut errors)?
+                    let period = scalar_to_u64(eval_scalar_expr(std.Vec.take(mut pos, 1)?, env, bars, mut errors)?)
+                    match period {
+                        .None => { errors.push("error: ta period must be a non-negative integer"); all_none_series(n) }
+                        .Some(p) => {
+                            let opt: Vec<Option<f64>> = series_to_opt_f64(src_series, mut errors)
+                            let result: Vec<Option<f64>> = if name == "ta.sma" { sma_opt(opt, p) }
+                            else if name == "ta.ema" { ema_opt(opt, p) }
+                            else if name == "ta.rma" { rma_opt(opt, p) }
+                            else if name == "ta.wma" { wma_opt(opt, p) }
+                            else if name == "ta.stdev" { stdev_opt(opt, p) }
+                            else if name == "ta.highest" { highest_opt(opt, p) }
+                            else if name == "ta.lowest" { lowest_opt(opt, p) }
+                            else { rsi_opt(opt, p) }
+                            opt_f64_series_to_pine(result)
+                        }
+                    }
+                }
+            } else {
+                let msg: str = "unknown function: "
+                msg.push(name)
+                errors.push(msg)
+                all_none_series(n)
+            }
+        }
+    }
+}
+
+pub fn eval_pine(source: str, bars: [market_core.Kline]) -> PineOutput fails { std.NotFound } {
+    let (program, parse_errors) = parse_pine(source)
+    if parse_errors.len() > 0 {
+        return PineOutput { title: "", overlay: false, plots: [], errors: parse_errors }
+    }
+    let title: str = program.title.clone()
+    let overlay: bool = program.overlay
+    let env: Vec<EnvEntry> = []
+    let plots: Vec<PlotSeries> = []
+    let errors: Vec<str> = []
+    for stmt in move program.stmts {
+        match stmt {
+            PineStmt.Indicator { .. } => {}
+            PineStmt.Assign { name, expr } => {
+                let series: Vec<Option<PineValue>> = eval_expr(move expr, env, bars, mut errors)?
+                env.push(EnvEntry { name: name, series: series })
+            }
+            PineStmt.AssignTuple { names, expr } => {
+                match expr {
+                    PineExpr.Call { name, args } if name == "ta.macd" => {
+                        let pos: Vec<PineExpr> = positional_args(args)
+                        if pos.len() < 4 {
+                            errors.push("error: ta.macd() requires fast, slow and signal lengths")
+                        } else {
+                            let sig_e = std.Vec.take(mut pos, 3)?
+                            let slow_e = std.Vec.take(mut pos, 2)?
+                            let fast_e = std.Vec.take(mut pos, 1)?
+                            let src_e = std.Vec.take(mut pos, 0)?
+                            let src_series: Vec<Option<PineValue>> = eval_expr(move src_e, env, bars, mut errors)?
+                            let fast = scalar_to_u64(eval_scalar_expr(fast_e, env, bars, mut errors)?)
+                            let slow = scalar_to_u64(eval_scalar_expr(slow_e, env, bars, mut errors)?)
+                            let sig = scalar_to_u64(eval_scalar_expr(sig_e, env, bars, mut errors)?)
+                            match (fast, slow, sig) {
+                                (.Some(f), .Some(s), .Some(g)) => {
+                                    if names.len() != 3 {
+                                        errors.push("error: ta.macd() returns 3 values")
+                                    } else {
+                                        let (line, sig_line, hist) = macd_opt(series_to_opt_f64(src_series, mut errors), f, s, g)
+                                        env.push(EnvEntry { name: names[0].clone(), series: opt_f64_series_to_pine(line) })
+                                        env.push(EnvEntry { name: names[1].clone(), series: opt_f64_series_to_pine(sig_line) })
+                                        env.push(EnvEntry { name: names[2].clone(), series: opt_f64_series_to_pine(hist) })
+                                    }
+                                }
+                                _ => errors.push("error: ta.macd() lengths must be non-negative integers")
+                            }
+                        }
+                    }
+                    PineExpr.Call { name, args } if name == "ta.bb" => {
+                        let pos: Vec<PineExpr> = positional_args(args)
+                        if pos.len() < 3 {
+                            errors.push("error: ta.bb() requires a source, length and multiplier")
+                        } else {
+                            let mult_e = std.Vec.take(mut pos, 2)?
+                            let len_e = std.Vec.take(mut pos, 1)?
+                            let src_e = std.Vec.take(mut pos, 0)?
+                            let src_series: Vec<Option<PineValue>> = eval_expr(move src_e, env, bars, mut errors)?
+                            let length = scalar_to_u64(eval_scalar_expr(len_e, env, bars, mut errors)?)
+                            let mult_v = eval_scalar_expr(mult_e, env, bars, mut errors)?
+                            match (length, mult_v) {
+                                (.Some(len), .Some(PineValue.Num(mult))) => {
+                                    if names.len() != 3 {
+                                        errors.push("error: ta.bb() returns 3 values")
+                                    } else {
+                                        let (basis, upper, lower) = bollinger_opt(series_to_opt_f64(src_series, mut errors), len, mult)
+                                        env.push(EnvEntry { name: names[0].clone(), series: opt_f64_series_to_pine(basis) })
+                                        env.push(EnvEntry { name: names[1].clone(), series: opt_f64_series_to_pine(upper) })
+                                        env.push(EnvEntry { name: names[2].clone(), series: opt_f64_series_to_pine(lower) })
+                                    }
+                                }
+                                _ => errors.push("error: ta.bb() length and multiplier must be numbers")
+                            }
+                        }
+                    }
+                    _ => {
+                        eval_expr(move expr, env, bars, mut errors)?
+                        errors.push("error: tuple assignment requires ta.macd() or ta.bb()")
+                    }
+                }
+            }
+            PineStmt.Plot { args } => {
+                let first_expr: Option<PineExpr> = .None
+                let title_expr: Option<PineExpr> = .None
+                let color_expr: Option<PineExpr> = .None
+                let width_expr: Option<PineExpr> = .None
+                for arg in move args {
+                    match arg.name {
+                        .None => { match first_expr { .None => first_expr = .Some(arg.value), _ => {} } }
+                        .Some(an) if an == "title" => title_expr = .Some(arg.value)
+                        .Some(an) if an == "color" => color_expr = .Some(arg.value)
+                        .Some(an) if an == "linewidth" => width_expr = .Some(arg.value)
+                        _ => {}
+                    }
+                }
+                match first_expr {
+                    .None => errors.push("error: plot() requires a series argument")
+                    .Some(series_expr) => {
+                        let series: Vec<Option<PineValue>> = eval_expr(move series_expr, env, bars, mut errors)?
+                        let values: Vec<Option<f64>> = series_to_opt_f64(series, mut errors)
+                        let plot_name: str = match title_expr {
+                            .Some(PineExpr.Str(s)) => s
+                            .Some(_) => { errors.push("error: plot title must be a string literal"); "" }
+                            .None => ""
+                        }
+                        let plot_color: u32 = match color_expr {
+                            .Some(ce) => {
+                                match eval_color_expr(ce) {
+                                    .Some(c) => c
+                                    .None => { errors.push("error: invalid color"); 65535 }
+                                }
+                            }
+                            .None => 65535
+                        }
+                        let plot_width: f32 = match width_expr {
+                            .Some(we) => {
+                                match eval_scalar_expr(we, env, bars, mut errors)? {
+                                    .Some(PineValue.Num(x)) if x > 0.0 => x.to_f32()
+                                    _ => { errors.push("error: linewidth must be a positive number"); 1.0 }
+                                }
+                            }
+                            .None => 1.0
+                        }
+                        plots.push(PlotSeries { name: plot_name, overlay: overlay, kind: PlotKind.Line, color_rgba: plot_color, width: plot_width, values: values, hline_value: .None })
+                    }
+                }
+            }
+            PineStmt.Hline { args } => {
+                let first_expr: Option<PineExpr> = .None
+                let title_expr: Option<PineExpr> = .None
+                let color_expr: Option<PineExpr> = .None
+                for arg in move args {
+                    match arg.name {
+                        .None => { match first_expr { .None => first_expr = .Some(arg.value), _ => {} } }
+                        .Some(an) if an == "title" => title_expr = .Some(arg.value)
+                        .Some(an) if an == "color" => color_expr = .Some(arg.value)
+                        _ => {}
+                    }
+                }
+                match first_expr {
+                    .None => errors.push("error: hline() requires a value argument")
+                    .Some(value_expr) => {
+                        let series: Vec<Option<PineValue>> = eval_expr(move value_expr, env, bars, mut errors)?
+                        let values: Vec<Option<f64>> = series_to_opt_f64(series, mut errors)
+                        let hline_name: str = match title_expr {
+                            .Some(PineExpr.Str(s)) => s
+                            .Some(_) => { errors.push("error: hline title must be a string literal"); "" }
+                            .None => ""
+                        }
+                        let hline_color: u32 = match color_expr {
+                            .Some(ce) => {
+                                match eval_color_expr(ce) {
+                                    .Some(c) => c
+                                    .None => { errors.push("error: invalid color"); 65535 }
+                                }
+                            }
+                            .None => 65535
+                        }
+                        let hv: Option<f64> = .None
+                        let hv_set: bool = false
+                        let hv_bad: bool = false
+                        for v in values {
+                            match v {
+                                .Some(x) => {
+                                    if !hv_set { hv = .Some(x); hv_set = true }
+                                    else if hv != .Some(x) { hv_bad = true }
+                                }
+                                .None => hv_bad = true
+                            }
+                        }
+                        if !hv_set || hv_bad {
+                            hv = .None
+                        }
+                        plots.push(PlotSeries { name: hline_name, overlay: overlay, kind: PlotKind.HLine, color_rgba: hline_color, width: 1.0, values: values, hline_value: hv })
+                    }
+                }
+            }
+        }
+    }
+    PineOutput { title: title, overlay: overlay, plots: plots, errors: errors }
+}
+
+pub fn default_sample_script() -> str {
+    let out: str = "//@version=6\n"
+    out.push("indicator(\"EMA Crossover\", overlay=true)\n")
+    out.push("fast = ta.ema(close, 9)\n")
+    out.push("slow = ta.ema(close, 21)\n")
+    out.push("plot(fast, title=\"EMA 9\", color=color.red, linewidth=1)\n")
+    out.push("plot(slow, title=\"EMA 21\", color=color.blue, linewidth=1)")
+    out
+}

@@ -1,0 +1,317 @@
+namespace indicators
+
+fn mk(t: i64, o: f64, h: f64, l: f64, c: f64, v: f64, closed: bool) -> market_core.Kline {
+    market_core.Kline { open_time_ms: t, open: o, high: h, low: l, close: c, volume: v, closed: closed }
+}
+
+fn flat(t: i64, price: f64) -> market_core.Kline {
+    mk(t, price, price, price, price, 10.0, true)
+}
+
+fn approx(x: f64, y: f64) -> bool {
+    (x - y).abs() < 1e-9
+}
+
+test "version_value" {
+    assert version() == "0.1.0"
+}
+
+test "extract_closes skips non-finite" {
+    let bars: Vec<market_core.Kline> = []
+    bars.push(mk(0, 10.0, 11.0, 9.0, 10.5, 1.0, true))
+    bars.push(mk(60000, 0.0 / 0.0, 1.0, 1.0, 0.0 / 0.0, 1.0, true))
+    bars.push(mk(120000, 12.0, 13.0, 11.0, 12.5, 1.0, true))
+    let closes: Vec<f64> = extract_closes(bars)
+    assert closes.len() == 2
+    assert closes[0] == 10.5
+    assert closes[1] == 12.5
+    assert extract_closes([]).len() == 0
+}
+
+test "sma basic and warmup" {
+    let r = sma([1.0, 2.0, 3.0, 4.0, 5.0], 2)
+    assert r.len() == 5
+    assert r[0] == .None
+    assert r[1] == .Some(1.5)
+    assert r[2] == .Some(2.5)
+    assert r[3] == .Some(3.5)
+    assert r[4] == .Some(4.5)
+    assert sma([1.0, 2.0], 0)[0] == .None
+    assert sma([1.0, 0.0 / 0.0, 3.0], 2)[2] == .None
+    assert sma([], 2).len() == 0
+}
+
+test "ema wilder seed and recursion" {
+    let r = ema([1.0, 2.0, 3.0, 4.0], 2)
+    assert r[0] == .None
+    assert r[1] == .Some(1.5)
+    assert r[2] == .Some(2.5)
+    assert r[3] == .Some(3.5)
+    let one = ema([5.0, 10.0, 20.0], 1)
+    assert one[0] == .Some(5.0)
+    assert one[1] == .Some(10.0)
+    assert one[2] == .Some(20.0)
+}
+
+test "rma wilder alpha" {
+    let r = rma([1.0, 2.0, 3.0, 4.0], 2)
+    assert r[0] == .None
+    assert r[1] == .Some(1.5)
+    assert r[2] == .Some(2.25)
+    assert r[3] == .Some(3.125)
+}
+
+test "wma weighted" {
+    let r = wma([1.0, 2.0, 3.0], 2)
+    assert r[0] == .None
+    match r[1] {
+        .Some(v) => assert approx(v, 5.0 / 3.0)
+        .None => assert false
+    }
+    match r[2] {
+        .Some(v) => assert approx(v, 8.0 / 3.0)
+        .None => assert false
+    }
+    assert wma([1.0, 2.0], 0)[0] == .None
+}
+
+test "stdev population" {
+    let r = stdev([1.0, 2.0, 3.0], 2)
+    assert r[0] == .None
+    assert r[1] == .Some(0.5)
+    assert r[2] == .Some(0.5)
+    assert stdev([10.0, 10.0, 10.0], 3)[2] == .Some(0.0)
+}
+
+test "bollinger bands" {
+    let (basis, upper, lower) = bollinger([1.0, 2.0, 3.0, 4.0], 2, 2.0)
+    assert basis.len() == 4
+    assert basis[0] == .None
+    assert basis[1] == .Some(1.5)
+    assert upper[1] == .Some(2.5)
+    assert lower[1] == .Some(0.5)
+    assert basis[3] == .Some(3.5)
+    assert upper[3] == .Some(4.5)
+    assert lower[3] == .Some(2.5)
+}
+
+test "vwap cumulative and day reset" {
+    let r = vwap([mk(0, 10.0, 12.0, 8.0, 10.0, 100.0, true), mk(60000, 20.0, 22.0, 18.0, 20.0, 100.0, true), mk(86400000, 10.0, 12.0, 8.0, 10.0, 100.0, true)])
+    assert r.len() == 3
+    assert r[0] == .Some(10.0)
+    assert r[1] == .Some(15.0)
+    assert r[2] == .Some(10.0)
+    assert vwap([mk(0, 10.0, 12.0, 8.0, 10.0, 0.0, true)])[0] == .None
+}
+
+test "rsi up down mixed" {
+    assert rsi([10.0, 11.0, 12.0, 13.0], 2)[3] == .Some(100.0)
+    assert rsi([13.0, 12.0, 11.0, 10.0], 2)[3] == .Some(0.0)
+    match rsi([10.0, 12.0, 11.0, 13.0, 12.0], 2)[4] {
+        .Some(v) => assert approx(v, 54.5454545454545)
+        .None => assert false
+    }
+    assert rsi([10.0, 11.0], 2)[1] == .None
+}
+
+test "macd values" {
+    let (line, sig, hist) = macd([10.0, 11.0, 12.0, 13.0, 14.0, 15.0], 2, 3, 2)
+    assert line.len() == 6
+    assert line[0] == .None
+    assert line[1] == .None
+    assert line[2] == .Some(0.5)
+    assert line[5] == .Some(0.5)
+    assert sig[3] == .Some(0.5)
+    assert hist[3] == .Some(0.0)
+}
+
+test "atr wilder" {
+    let r = atr([mk(0, 10.0, 12.0, 8.0, 10.0, 1.0, true), mk(60000, 10.0, 13.0, 9.0, 12.0, 1.0, true), mk(120000, 12.0, 17.0, 11.0, 14.0, 1.0, true)], 2)
+    assert r.len() == 3
+    assert r[0] == .None
+    assert r[1] == .Some(4.0)
+    assert r[2] == .Some(5.0)
+}
+
+test "highest lowest" {
+    let h = highest([5.0, 1.0, 4.0, 2.0, 3.0], 3)
+    assert h[0] == .None
+    assert h[2] == .Some(5.0)
+    assert h[3] == .Some(4.0)
+    assert h[4] == .Some(4.0)
+    let l = lowest([5.0, 1.0, 4.0, 2.0, 3.0], 3)
+    assert l[2] == .Some(1.0)
+    assert l[3] == .Some(1.0)
+    assert l[4] == .Some(2.0)
+}
+
+test "crossover crossunder" {
+    let a: Vec<Option<f64>> = [.Some(1.0), .Some(2.0), .Some(3.0), .Some(2.0), .Some(1.0)]
+    let b: Vec<Option<f64>> = [.Some(2.0), .Some(2.0), .Some(2.0), .Some(2.0), .Some(2.0)]
+    let co = crossover(a, b)
+    assert co.len() == 5
+    assert !co[0] && !co[1] && co[2] && !co[3] && !co[4]
+    let a2: Vec<Option<f64>> = [.Some(3.0), .Some(2.0), .Some(1.0), .Some(2.0), .Some(3.0)]
+    let cu = crossunder(a2, b)
+    assert !cu[0] && !cu[1] && cu[2] && !cu[3] && !cu[4]
+    assert !crossover([.Some(1.0), .None], [.Some(1.0), .Some(0.0)])[1]
+}
+
+test "catalog labels" {
+    assert BuiltinIndicator.label(BuiltinIndicator.Vwap) == "VWAP"
+    assert BuiltinIndicator.label(BuiltinIndicator.Volume) == "Volume"
+    assert BuiltinIndicator.label(BuiltinIndicator.Sma { period: 20, color: 0 }) == "SMA 20"
+    assert BuiltinIndicator.label(BuiltinIndicator.Ema { period: 9, color: 0 }) == "EMA 9"
+    assert BuiltinIndicator.label(BuiltinIndicator.Bollinger { period: 20, mult_x10: 20 }) == "Bollinger Bands (20, 2.0)"
+    assert BuiltinIndicator.label(BuiltinIndicator.Rsi { period: 14 }) == "RSI 14"
+    assert BuiltinIndicator.label(BuiltinIndicator.Macd { fast: 12, slow: 26, signal: 9 }) == "MACD (12,26,9)"
+    assert BuiltinIndicator.label(BuiltinIndicator.Atr { period: 14 }) == "ATR 14"
+}
+
+test "compute_builtin all variants" {
+    let bars: Vec<market_core.Kline> = []
+    bars.push(flat(0, 10.0))
+    bars.push(flat(60000, 11.0))
+    bars.push(flat(120000, 12.0))
+    bars.push(flat(180000, 13.0))
+    let sma_out = compute_builtin(BuiltinIndicator.Sma { period: 2, color: 123 }, bars)
+    assert sma_out.len() == 1
+    assert sma_out[0].kind == PlotKind.Line
+    assert sma_out[0].values[1] == .Some(10.5)
+    let ema_out = compute_builtin(BuiltinIndicator.Ema { period: 2, color: 123 }, bars)
+    assert ema_out.len() == 1
+    assert ema_out[0].values[1] == .Some(10.5)
+    let bb_out = compute_builtin(BuiltinIndicator.Bollinger { period: 2, mult_x10: 20 }, bars)
+    assert bb_out.len() == 3
+    let vwap_out = compute_builtin(BuiltinIndicator.Vwap, bars)
+    assert vwap_out.len() == 1
+    assert vwap_out[0].name == "VWAP"
+    let vol_out = compute_builtin(BuiltinIndicator.Volume, bars)
+    assert vol_out.len() == 1
+    assert vol_out[0].kind == PlotKind.Histogram
+    assert !vol_out[0].overlay
+    assert vol_out[0].values[0] == .Some(10.0)
+    let rsi_out = compute_builtin(BuiltinIndicator.Rsi { period: 2 }, bars)
+    assert rsi_out.len() == 1
+    assert rsi_out[0].values[3] == .Some(100.0)
+    let macd_out = compute_builtin(BuiltinIndicator.Macd { fast: 2, slow: 3, signal: 2 }, bars)
+    assert macd_out.len() == 3
+    let atr_out = compute_builtin(BuiltinIndicator.Atr { period: 2 }, bars)
+    assert atr_out.len() == 1
+    assert atr_out[0].name == "ATR 2"
+}
+
+test "lexer tokens" {
+    let toks = tokenize_pine("//@version=6\nx = 1 + 2.5\n#FF0000 \"hi\" ta.ema")
+    assert toks.len() == 11
+    assert toks[0].kind == PineTokenKind.Newline
+    assert toks[1].kind == PineTokenKind.Ident
+    assert toks[1].text == "x"
+    assert toks[2].kind == PineTokenKind.Assign
+    assert toks[3].kind == PineTokenKind.Int
+    assert toks[4].kind == PineTokenKind.Plus
+    assert toks[5].kind == PineTokenKind.Float
+    assert toks[7].kind == PineTokenKind.HexColor
+    assert toks[7].text == "FF0000"
+    assert toks[8].kind == PineTokenKind.Str
+    assert toks[8].text == "hi"
+    assert toks[9].kind == PineTokenKind.Ident
+    assert toks[9].text == "ta.ema"
+    assert toks[10].kind == PineTokenKind.Eof
+    assert tokenize_pine("//@version=6").len() == 1
+}
+
+test "parser program and tuple" {
+    let (prog, errs) = parse_pine("indicator(\"Test\", overlay=true)\n[m, s, h] = ta.macd(close, 12, 26, 9)")
+    assert errs.len() == 0
+    assert prog.title == "Test"
+    assert prog.overlay
+    assert prog.stmts.len() == 1
+    let (_prog2, errs2) = parse_pine("x = ")
+    assert errs2.len() > 0
+}
+
+test "eval plot close" {
+    let out = eval_pine("indicator(\"X\", overlay=true)\nplot(close)", [flat(0, 10.0), flat(60000, 11.0), flat(120000, 12.0)])?
+    assert out.errors.len() == 0
+    assert out.title == "X"
+    assert out.plots.len() == 1
+    assert out.plots[0].values.len() == 3
+    assert out.plots[0].values[1] == .Some(11.0)
+}
+
+test "eval ema" {
+    let out = eval_pine("indicator(\"X\", overlay=true)\nfast = ta.ema(close, 2)\nplot(fast)", [flat(0, 1.0), flat(60000, 2.0), flat(120000, 3.0), flat(180000, 4.0)])?
+    assert out.errors.len() == 0
+    assert out.plots[0].values[0] == .None
+    assert out.plots[0].values[1] == .Some(1.5)
+    assert out.plots[0].values[3] == .Some(3.5)
+}
+
+test "eval rsi" {
+    let out = eval_pine("indicator(\"X\", overlay=false)\nr = ta.rsi(close, 2)\nplot(r)", [flat(0, 10.0), flat(60000, 11.0), flat(120000, 12.0), flat(180000, 13.0)])?
+    assert out.errors.len() == 0
+    assert out.plots[0].values[3] == .Some(100.0)
+}
+
+test "eval macd tuple" {
+    let out = eval_pine("indicator(\"X\", overlay=false)\n[m, s, h] = ta.macd(close, 2, 3, 2)\nplot(m)", [flat(0, 10.0), flat(60000, 11.0), flat(120000, 12.0), flat(180000, 13.0), flat(240000, 14.0), flat(300000, 15.0)])?
+    assert out.errors.len() == 0
+    assert out.plots.len() == 1
+    assert out.plots[0].values[2] == .Some(0.5)
+    assert out.plots[0].values[5] == .Some(0.5)
+}
+
+test "eval bb tuple" {
+    let out = eval_pine("indicator(\"X\", overlay=true)\n[mid, up, lo] = ta.bb(close, 2, 2.0)\nplot(up)", [flat(0, 1.0), flat(60000, 2.0), flat(120000, 3.0)])?
+    assert out.errors.len() == 0
+    assert out.plots[0].values[1] == .Some(2.5)
+    assert out.plots[0].values[2] == .Some(3.5)
+}
+
+test "eval ternary and history index" {
+    let out = eval_pine("indicator(\"X\", overlay=true)\nprev = close[1]\nadj = prev > 0 ? close : 0\nplot(adj)", [flat(0, 10.0), flat(60000, 11.0), flat(120000, 12.0)])?
+    assert out.errors.len() == 0
+    assert out.plots[0].values[0] == .None
+    assert out.plots[0].values[1] == .Some(11.0)
+    assert out.plots[0].values[2] == .Some(12.0)
+}
+
+test "eval hline" {
+    let out = eval_pine("indicator(\"X\", overlay=true)\nhline(12)", [flat(0, 10.0), flat(60000, 11.0)])?
+    assert out.errors.len() == 0
+    assert out.plots.len() == 1
+    assert out.plots[0].kind == PlotKind.HLine
+    assert out.plots[0].hline_value == .Some(12.0)
+    assert out.plots[0].values.len() == 2
+}
+
+test "eval unknown identifier and syntax error" {
+    let bad1 = eval_pine("indicator(\"X\", overlay=true)\ny = foo + 1", [flat(0, 1.0)])?
+    assert bad1.errors.len() > 0
+    let bad2 = eval_pine("indicator(", [flat(0, 1.0)])?
+    assert bad2.errors.len() > 0
+}
+
+test "eval hl2" {
+    let out = eval_pine("indicator(\"X\", overlay=true)\nplot(hl2)", [mk(0, 10.0, 14.0, 8.0, 10.0, 1.0, true)])?
+    assert out.errors.len() == 0
+    assert out.plots[0].values[0] == .Some(11.0)
+}
+
+test "eval input int period" {
+    let out = eval_pine("indicator(\"X\", overlay=true)\nsma_len = input.int(2, \"Len\")\nv = ta.sma(close, sma_len)\nplot(v)", [flat(0, 10.0), flat(60000, 12.0)])?
+    assert out.errors.len() == 0
+    assert out.plots[0].values[1] == .Some(11.0)
+}
+
+test "default sample script" {
+    let script: str = default_sample_script()
+    assert script.contains("//@version=6")
+    assert script.contains("ta.ema")
+    let out = eval_pine(script, [flat(0, 10.0), flat(60000, 11.0), flat(120000, 12.0)])?
+    assert out.errors.len() == 0
+    assert out.title == "EMA Crossover"
+    assert out.plots.len() == 2
+}
+

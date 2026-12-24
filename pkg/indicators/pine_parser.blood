@@ -1,0 +1,513 @@
+namespace indicators
+
+@derive(std.Default)
+pub enum PineExpr {
+    @std.Default(default) Int(u64),
+    Float(f64),
+    Str(str),
+    Bool(bool),
+    Na,
+    Ident(str),
+    HexColor(str),
+    Unary { op: str, operand: Vec<PineExpr> },
+    Binary { op: str, left: Vec<PineExpr>, right: Vec<PineExpr> },
+    Ternary { cond: Vec<PineExpr>, then_expr: Vec<PineExpr>, else_expr: Vec<PineExpr> },
+    Index { base: Vec<PineExpr>, index: Vec<PineExpr> },
+    Call { name: str, args: Vec<PineCallArg> }
+}
+
+pub struct PineCallArg { pub name: Option<str>, pub value: PineExpr }
+
+pub enum PineStmt {
+    Indicator { title: str, overlay: bool },
+    Assign { name: str, expr: PineExpr },
+    AssignTuple { names: Vec<str>, expr: PineExpr },
+    Plot { args: Vec<PineCallArg> },
+    Hline { args: Vec<PineCallArg> }
+}
+
+pub struct PineProgram { pub title: str, pub overlay: bool, pub stmts: Vec<PineStmt> }
+
+struct Parser { toks: Vec<PineToken>, pos: u64, errors: Vec<str> }
+
+fn PineToken.clone_tok(t: PineToken) -> PineToken {
+    PineToken { kind: t.kind, text: t.text.clone(), line: t.line }
+}
+
+fn Parser.peek(p: Parser) -> Option<PineToken> {
+    if p.pos < p.toks.len() {
+        .Some(PineToken.clone_tok(p.toks[p.pos]))
+    } else {
+        .None
+    }
+}
+
+fn Parser.peek_at(p: Parser, offset: u64) -> Option<PineToken> {
+    if p.pos + offset < p.toks.len() {
+        .Some(PineToken.clone_tok(p.toks[p.pos + offset]))
+    } else {
+        .None
+    }
+}
+
+fn Parser.advance(mut p: Parser) -> Option<PineToken> {
+    if p.pos < p.toks.len() {
+        let tok = PineToken.clone_tok(p.toks[p.pos])
+        p.pos += 1
+        .Some(tok)
+    } else {
+        .None
+    }
+}
+
+fn Parser.at_eof(p: Parser) -> bool {
+    match Parser.peek(p) {
+        .Some(t) => t.kind == PineTokenKind.Eof
+        .None => true
+    }
+}
+
+fn Parser.peek_kind(p: Parser) -> Option<PineTokenKind> {
+    match Parser.peek(p) {
+        .Some(t) => .Some(t.kind)
+        .None => .None
+    }
+}
+
+fn Parser.peek_ident(p: Parser) -> Option<str> {
+    match Parser.peek(p) {
+        .Some(t) if t.kind == PineTokenKind.Ident => .Some(t.text.clone())
+        _ => .None
+    }
+}
+
+fn Parser.peek2_kind(p: Parser) -> Option<PineTokenKind> {
+    match Parser.peek_at(p, 1) {
+        .Some(t) => .Some(t.kind)
+        .None => .None
+    }
+}
+
+fn Parser.expect_kind(mut p: Parser, kind: PineTokenKind) -> bool {
+    match Parser.peek_kind(p) {
+        .Some(k) if k == kind => { Parser.advance(mut p); true }
+        _ => { p.errors.push("parse error: unexpected token"); false }
+    }
+}
+
+fn Parser.skip_newlines(mut p: Parser) {
+    loop {
+        match Parser.peek_kind(p) {
+            .Some(PineTokenKind.Newline) => { match Parser.advance(mut p) { _ => {} } }
+            _ => break
+        }
+    }
+}
+
+fn Parser.parse_expr(mut p: Parser) -> PineExpr {
+    Parser.parse_ternary(mut p)
+}
+
+fn Parser.parse_ternary(mut p: Parser) -> PineExpr {
+    let cond = Parser.parse_or(mut p)
+    if Parser.peek_kind(p) == .Some(PineTokenKind.Question) {
+        Parser.advance(mut p)
+        let then_e = Parser.parse_expr(mut p)
+        Parser.expect_kind(mut p, PineTokenKind.Colon)
+        let else_e = Parser.parse_expr(mut p)
+        let cond_vec: Vec<PineExpr> = []
+        cond_vec.push(cond)
+        let then_vec: Vec<PineExpr> = []
+        then_vec.push(then_e)
+        let else_vec: Vec<PineExpr> = []
+        else_vec.push(else_e)
+        PineExpr.Ternary { cond: cond_vec, then_expr: then_vec, else_expr: else_vec }
+    } else {
+        cond
+    }
+}
+
+fn Parser.parse_or(mut p: Parser) -> PineExpr {
+    let left = Parser.parse_and(mut p)
+    loop {
+        match Parser.peek_ident(p) {
+            .Some(text) if text == "or" => {
+                Parser.advance(mut p)
+                let right = Parser.parse_and(mut p)
+                let lv: Vec<PineExpr> = []
+                lv.push(left)
+                let rv: Vec<PineExpr> = []
+                rv.push(right)
+                left = PineExpr.Binary { op: "or", left: lv, right: rv }
+            }
+            _ => break
+        }
+    }
+    left
+}
+
+fn Parser.parse_and(mut p: Parser) -> PineExpr {
+    let left = Parser.parse_comparison(mut p)
+    loop {
+        match Parser.peek_ident(p) {
+            .Some(text) if text == "and" => {
+                Parser.advance(mut p)
+                let right = Parser.parse_comparison(mut p)
+                let lv: Vec<PineExpr> = []
+                lv.push(left)
+                let rv: Vec<PineExpr> = []
+                rv.push(right)
+                left = PineExpr.Binary { op: "and", left: lv, right: rv }
+            }
+            _ => break
+        }
+    }
+    left
+}
+
+fn Parser.parse_comparison(mut p: Parser) -> PineExpr {
+    let left = Parser.parse_additive(mut p)
+    loop {
+        let op: str = match Parser.peek_kind(p) {
+            .Some(PineTokenKind.EqEq) => "=="
+            .Some(PineTokenKind.NotEq) => "!="
+            .Some(PineTokenKind.Lt) => "<"
+            .Some(PineTokenKind.LtEq) => "<="
+            .Some(PineTokenKind.Gt) => ">"
+            .Some(PineTokenKind.GtEq) => ">="
+            _ => break
+        }
+        Parser.advance(mut p)
+        let right = Parser.parse_additive(mut p)
+        let lv: Vec<PineExpr> = []
+        lv.push(left)
+        let rv: Vec<PineExpr> = []
+        rv.push(right)
+        left = PineExpr.Binary { op: op, left: lv, right: rv }
+    }
+    left
+}
+
+fn Parser.parse_additive(mut p: Parser) -> PineExpr {
+    let left = Parser.parse_multiplicative(mut p)
+    loop {
+        let op: str = match Parser.peek_kind(p) {
+            .Some(PineTokenKind.Plus) => "+"
+            .Some(PineTokenKind.Minus) => "-"
+            _ => break
+        }
+        Parser.advance(mut p)
+        let right = Parser.parse_multiplicative(mut p)
+        let lv: Vec<PineExpr> = []
+        lv.push(left)
+        let rv: Vec<PineExpr> = []
+        rv.push(right)
+        left = PineExpr.Binary { op: op, left: lv, right: rv }
+    }
+    left
+}
+
+fn Parser.parse_multiplicative(mut p: Parser) -> PineExpr {
+    let left = Parser.parse_unary(mut p)
+    loop {
+        let op: str = match Parser.peek_kind(p) {
+            .Some(PineTokenKind.Star) => "*"
+            .Some(PineTokenKind.Slash) => "/"
+            _ => break
+        }
+        Parser.advance(mut p)
+        let right = Parser.parse_unary(mut p)
+        let lv: Vec<PineExpr> = []
+        lv.push(left)
+        let rv: Vec<PineExpr> = []
+        rv.push(right)
+        left = PineExpr.Binary { op: op, left: lv, right: rv }
+    }
+    left
+}
+
+fn Parser.parse_unary(mut p: Parser) -> PineExpr {
+    match Parser.peek_kind(p) {
+        .Some(PineTokenKind.Minus) => {
+            Parser.advance(mut p)
+            let operand = Parser.parse_unary(mut p)
+            let ov: Vec<PineExpr> = []
+            ov.push(operand)
+            PineExpr.Unary { op: "-", operand: ov }
+        }
+        .Some(PineTokenKind.Ident) => {
+            match Parser.peek_ident(p) {
+                .Some(text) if text == "not" => {
+                    Parser.advance(mut p)
+                    let operand = Parser.parse_unary(mut p)
+                    let ov: Vec<PineExpr> = []
+                    ov.push(operand)
+                    PineExpr.Unary { op: "not", operand: ov }
+                }
+                _ => Parser.parse_postfix(mut p)
+            }
+        }
+        _ => Parser.parse_postfix(mut p)
+    }
+}
+
+fn Parser.parse_postfix(mut p: Parser) -> PineExpr {
+    let expr = Parser.parse_primary(mut p)
+    loop {
+        if Parser.peek_kind(p) == .Some(PineTokenKind.LBracket) {
+            Parser.advance(mut p)
+            let index = Parser.parse_expr(mut p)
+            Parser.expect_kind(mut p, PineTokenKind.RBracket)
+            let bv: Vec<PineExpr> = []
+            bv.push(expr)
+            let iv: Vec<PineExpr> = []
+            iv.push(index)
+            expr = PineExpr.Index { base: bv, index: iv }
+        } else {
+            break
+        }
+    }
+    expr
+}
+
+fn Parser.parse_primary(mut p: Parser) -> PineExpr {
+    match Parser.peek(p) {
+        .Some(t) if t.kind == PineTokenKind.Int => {
+            Parser.advance(mut p)
+            let v: u64 = try { std.num.parse_u64(t.text)? } catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+            PineExpr.Int(v)
+        }
+        .Some(t) if t.kind == PineTokenKind.Float => {
+            Parser.advance(mut p)
+            let v: f64 = try { std.num.parse_f64(t.text)? } catch { std.Malformed { .. } => 0.0 }
+            PineExpr.Float(v)
+        }
+        .Some(t) if t.kind == PineTokenKind.Str => {
+            Parser.advance(mut p)
+            PineExpr.Str(t.text.clone())
+        }
+        .Some(t) if t.kind == PineTokenKind.HexColor => {
+            Parser.advance(mut p)
+            PineExpr.HexColor(t.text.clone())
+        }
+        .Some(t) if t.kind == PineTokenKind.LParen => {
+            Parser.advance(mut p)
+            let inner = Parser.parse_expr(mut p)
+            Parser.expect_kind(mut p, PineTokenKind.RParen)
+            inner
+        }
+        .Some(t) if t.kind == PineTokenKind.Ident => {
+            if t.text == "true" {
+                Parser.advance(mut p)
+                PineExpr.Bool(true)
+            } else if t.text == "false" {
+                Parser.advance(mut p)
+                PineExpr.Bool(false)
+            } else if t.text == "na" {
+                Parser.advance(mut p)
+                PineExpr.Na
+            } else if Parser.peek2_kind(p) == .Some(PineTokenKind.LParen) {
+                let name: str = t.text.clone()
+                Parser.advance(mut p)
+                let args: Vec<PineCallArg> = Parser.parse_args(mut p)
+                PineExpr.Call { name: name, args: args }
+            } else {
+                Parser.advance(mut p)
+                PineExpr.Ident(t.text.clone())
+            }
+        }
+        .Some(t) if t.kind == PineTokenKind.Eof => {
+            p.errors.push("parse error: unexpected end of input")
+            PineExpr.Int(0)
+        }
+        _ => {
+            Parser.advance(mut p)
+            p.errors.push("parse error: unexpected token")
+            PineExpr.Int(0)
+        }
+    }
+}
+
+// Parses a call argument list. The current token must be '('.
+fn Parser.parse_args(mut p: Parser) -> Vec<PineCallArg> {
+    let args: Vec<PineCallArg> = []
+    Parser.expect_kind(mut p, PineTokenKind.LParen)
+    loop {
+        if Parser.peek_kind(p) == .Some(PineTokenKind.RParen) {
+            Parser.advance(mut p)
+            break
+        }
+        if Parser.peek_kind(p) == .Some(PineTokenKind.Eof) {
+            p.errors.push("parse error: unexpected end of input in arguments")
+            break
+        }
+        let is_named: bool = match (Parser.peek_ident(p), Parser.peek2_kind(p)) {
+            (.Some(_), .Some(PineTokenKind.Assign)) => true
+            _ => false
+        }
+        if is_named {
+            let name: str = match Parser.peek_ident(p) { .Some(x) => x, .None => "" }
+            Parser.advance(mut p)
+            Parser.expect_kind(mut p, PineTokenKind.Assign)
+            let value = Parser.parse_expr(mut p)
+            args.push(PineCallArg { name: .Some(name), value: value })
+        } else {
+            let value = Parser.parse_expr(mut p)
+            args.push(PineCallArg { name: .None, value: value })
+        }
+        match Parser.peek_kind(p) {
+            .Some(PineTokenKind.Comma) => { match Parser.advance(mut p) { _ => {} } }
+            .Some(PineTokenKind.RParen) => { Parser.advance(mut p); break }
+            _ => { p.errors.push("parse error: expected ',' or ')' in arguments"); break }
+        }
+    }
+    args
+}
+
+fn Parser.parse_statement(mut p: Parser) -> Option<PineStmt> {
+    if Parser.peek_kind(p) == .Some(PineTokenKind.LBracket) {
+        Parser.advance(mut p)
+        let names: Vec<str> = []
+        loop {
+            match Parser.peek_ident(p) {
+                .Some(id) => {
+                    Parser.advance(mut p)
+                    names.push(id)
+                }
+                .None => {
+                    p.errors.push("parse error: expected identifier in tuple destructuring")
+                    break
+                }
+            }
+            if Parser.peek_kind(p) == .Some(PineTokenKind.Comma) {
+                match Parser.advance(mut p) { _ => {} }
+            } else {
+                break
+            }
+        }
+        Parser.expect_kind(mut p, PineTokenKind.RBracket)
+        Parser.expect_kind(mut p, PineTokenKind.Assign)
+        let expr = Parser.parse_expr(mut p)
+        return .Some(PineStmt.AssignTuple { names: names, expr: expr })
+    }
+    let name_opt: Option<str> = Parser.peek_ident(p)
+    if name_opt is .None {
+        p.errors.push("parse error: expected statement")
+        while !Parser.at_eof(p) && Parser.peek_kind(p) != .Some(PineTokenKind.Newline) {
+            Parser.advance(mut p)
+        }
+        return .None
+    }
+    let name: str = match name_opt { .Some(x) => x, .None => "" }
+    match Parser.peek2_kind(p) {
+        .Some(PineTokenKind.LParen) if name == "plot" => {
+            Parser.advance(mut p)
+            let args: Vec<PineCallArg> = Parser.parse_args(mut p)
+            .Some(PineStmt.Plot { args: args })
+        }
+        .Some(PineTokenKind.LParen) if name == "hline" => {
+            Parser.advance(mut p)
+            let args: Vec<PineCallArg> = Parser.parse_args(mut p)
+            .Some(PineStmt.Hline { args: args })
+        }
+        .Some(PineTokenKind.LParen) if name == "indicator" => {
+            Parser.advance(mut p)
+            let args: Vec<PineCallArg> = Parser.parse_args(mut p)
+            let title: str = ""
+            let overlay: bool = false
+            let seen_title: bool = false
+            for arg in move args {
+                match arg.name {
+                    .Some(an) if an == "overlay" => {
+                        match arg.value {
+                            PineExpr.Bool(v) => overlay = v
+                            _ => {}
+                        }
+                    }
+                    .None => {
+                        if !seen_title {
+                            seen_title = true
+                            match arg.value {
+                                PineExpr.Str(s) => title = s
+                                _ => p.errors.push("parse error: indicator() requires a string title")
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !seen_title {
+                p.errors.push("parse error: indicator() requires a string title")
+            }
+            .Some(PineStmt.Indicator { title: title, overlay: overlay })
+        }
+        .Some(PineTokenKind.Assign) => {
+            Parser.advance(mut p)
+            Parser.advance(mut p)
+            let expr = Parser.parse_expr(mut p)
+            .Some(PineStmt.Assign { name: name, expr: expr })
+        }
+        .Some(PineTokenKind.LBracket) => {
+            Parser.advance(mut p)
+            Parser.advance(mut p)
+            let names: Vec<str> = []
+            loop {
+                match Parser.peek_ident(p) {
+                    .Some(id) => {
+                        Parser.advance(mut p)
+                        names.push(id)
+                    }
+                    .None => {
+                        p.errors.push("parse error: expected identifier in tuple destructuring")
+                        break
+                    }
+                }
+                if Parser.peek_kind(p) == .Some(PineTokenKind.Comma) {
+                    match Parser.advance(mut p) { _ => {} }
+                } else {
+                    break
+                }
+            }
+            Parser.expect_kind(mut p, PineTokenKind.RBracket)
+            Parser.expect_kind(mut p, PineTokenKind.Assign)
+            let expr = Parser.parse_expr(mut p)
+            .Some(PineStmt.AssignTuple { names: names, expr: expr })
+        }
+        _ => {
+            p.errors.push("parse error: expected call or assignment")
+            while !Parser.at_eof(p) && Parser.peek_kind(p) != .Some(PineTokenKind.Newline) {
+                Parser.advance(mut p)
+            }
+            .None
+        }
+    }
+}
+
+pub fn parse_pine(src: str) -> (PineProgram, Vec<str>) {
+    let toks: Vec<PineToken> = tokenize_pine(src)
+    let p = Parser { toks: toks, pos: 0, errors: [] }
+    let stmts: Vec<PineStmt> = []
+    let title: str = ""
+    let overlay: bool = false
+    loop {
+        Parser.skip_newlines(mut p)
+        if Parser.at_eof(p) {
+            break
+        }
+        match Parser.parse_statement(mut p) {
+            .Some(PineStmt.Indicator { title: t, overlay: o }) => {
+                title = t
+                overlay = o
+            }
+            .Some(stmt) => stmts.push(stmt)
+            .None => {}
+        }
+        if !Parser.at_eof(p) && Parser.peek_kind(p) != .Some(PineTokenKind.Newline) {
+            p.errors.push("parse error: expected newline")
+            while !Parser.at_eof(p) && Parser.peek_kind(p) != .Some(PineTokenKind.Newline) {
+                Parser.advance(mut p)
+            }
+        }
+    }
+    (PineProgram { title: title, overlay: overlay, stmts: stmts }, p.errors)
+}

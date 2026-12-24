@@ -1,0 +1,114 @@
+namespace indicators
+
+@derive(Copy, Eq, Show) pub enum PlotKind { Line, Histogram, Area, HLine }
+
+pub struct PlotSeries { pub name: str, pub overlay: bool, pub kind: PlotKind, pub color_rgba: u32, pub width: f32, pub values: Vec<Option<f64>>, pub hline_value: Option<f64> }
+
+@derive(Copy, Eq, Show) pub enum BuiltinIndicator { Sma { period: u64, color: u32 }, Ema { period: u64, color: u32 }, Bollinger { period: u64, mult_x10: u64 }, Vwap, Volume, Rsi { period: u64 }, Macd { fast: u64, slow: u64, signal: u64 }, Atr { period: u64 } }
+
+pub fn BuiltinIndicator.label(ind: BuiltinIndicator) -> str {
+    match ind {
+        .Sma { period, .. } => {
+            let out: str = "SMA "
+            std.text.push_u64(mut out, period)
+            out
+        }
+        .Ema { period, .. } => {
+            let out: str = "EMA "
+            std.text.push_u64(mut out, period)
+            out
+        }
+        .Bollinger { period, mult_x10 } => {
+            let out: str = "Bollinger Bands ("
+            std.text.push_u64(mut out, period)
+            out.push(", ")
+            std.text.push_u64(mut out, mult_x10 / 10)
+            out.push(".")
+            std.text.push_u64(mut out, mult_x10 % 10)
+            out.push(")")
+            out
+        }
+        .Vwap => "VWAP",
+        .Volume => "Volume",
+        .Rsi { period } => {
+            let out: str = "RSI "
+            std.text.push_u64(mut out, period)
+            out
+        }
+        .Macd { fast, slow, signal } => {
+            let out: str = "MACD ("
+            std.text.push_u64(mut out, fast)
+            out.push(",")
+            std.text.push_u64(mut out, slow)
+            out.push(",")
+            std.text.push_u64(mut out, signal)
+            out.push(")")
+            out
+        }
+        .Atr { period } => {
+            let out: str = "ATR "
+            std.text.push_u64(mut out, period)
+            out
+        }
+    }
+}
+
+pub fn compute_builtin(ind: BuiltinIndicator, bars: [market_core.Kline]) -> Vec<PlotSeries> {
+    match ind {
+        .Sma { period, color } => {
+            let closes: Vec<f64> = extract_closes(bars)
+            let out: Vec<PlotSeries> = []
+            out.push(PlotSeries { name: BuiltinIndicator.label(ind), overlay: true, kind: PlotKind.Line, color_rgba: color, width: 1.0, values: sma(closes, period), hline_value: .None })
+            out
+        }
+        .Ema { period, color } => {
+            let closes: Vec<f64> = extract_closes(bars)
+            let out: Vec<PlotSeries> = []
+            out.push(PlotSeries { name: BuiltinIndicator.label(ind), overlay: true, kind: PlotKind.Line, color_rgba: color, width: 1.0, values: ema(closes, period), hline_value: .None })
+            out
+        }
+        .Bollinger { period, mult_x10 } => {
+            let closes: Vec<f64> = extract_closes(bars)
+            let (basis, upper, lower) = bollinger(closes, period, mult_x10.to_f64() / 10.0)
+            let out: Vec<PlotSeries> = []
+            out.push(PlotSeries { name: "Bollinger Bands (basis)", overlay: true, kind: PlotKind.Line, color_rgba: 65535, width: 1.0, values: basis, hline_value: .None })
+            out.push(PlotSeries { name: "Bollinger Bands (upper)", overlay: true, kind: PlotKind.Line, color_rgba: 4278190335, width: 1.0, values: upper, hline_value: .None })
+            out.push(PlotSeries { name: "Bollinger Bands (lower)", overlay: true, kind: PlotKind.Line, color_rgba: 16711935, width: 1.0, values: lower, hline_value: .None })
+            out
+        }
+        .Vwap => {
+            let out: Vec<PlotSeries> = []
+            out.push(PlotSeries { name: "VWAP", overlay: true, kind: PlotKind.Line, color_rgba: 65535, width: 1.0, values: vwap(bars), hline_value: .None })
+            out
+        }
+        .Volume => {
+            let values: Vec<Option<f64>> = []
+            for bar in bars {
+                if market_core.is_finite_f64(bar.volume) { values.push(.Some(bar.volume)) } else { values.push(.None) }
+            }
+            let out: Vec<PlotSeries> = []
+            out.push(PlotSeries { name: "Volume", overlay: false, kind: PlotKind.Histogram, color_rgba: 16711935, width: 1.0, values: values, hline_value: .None })
+            out
+        }
+        .Rsi { period } => {
+            let closes: Vec<f64> = extract_closes(bars)
+            let out: Vec<PlotSeries> = []
+            out.push(PlotSeries { name: BuiltinIndicator.label(ind), overlay: false, kind: PlotKind.Line, color_rgba: 16711935, width: 1.0, values: rsi(closes, period), hline_value: .None })
+            out
+        }
+        .Macd { fast, slow, signal } => {
+            let closes: Vec<f64> = extract_closes(bars)
+            let (line, sig, hist) = macd(closes, fast, slow, signal)
+            let out: Vec<PlotSeries> = []
+            out.push(PlotSeries { name: "MACD", overlay: false, kind: PlotKind.Line, color_rgba: 4278190335, width: 1.0, values: line, hline_value: .None })
+            out.push(PlotSeries { name: "MACD signal", overlay: false, kind: PlotKind.Line, color_rgba: 16711935, width: 1.0, values: sig, hline_value: .None })
+            out.push(PlotSeries { name: "MACD histogram", overlay: false, kind: PlotKind.Histogram, color_rgba: 65535, width: 1.0, values: hist, hline_value: .None })
+            out
+        }
+        .Atr { period } => {
+            let out: Vec<PlotSeries> = []
+            out.push(PlotSeries { name: BuiltinIndicator.label(ind), overlay: true, kind: PlotKind.Line, color_rgba: 16711935, width: 1.0, values: atr(bars, period), hline_value: .None })
+            out
+        }
+    }
+}

@@ -1,3 +1,528 @@
 namespace indicators
 
 pub fn version() -> str { "0.1.0" }
+
+// Pure technical analysis, aligned 1-to-1 with the input length.
+// Every result is .None during warmup or when a required input/result
+// is non-finite; NaN and Inf are never leaked.
+
+fn is_finite(x: f64) -> bool {
+    market_core.is_finite_f64(x)
+}
+
+fn opt_of(x: f64) -> Option<f64> {
+    if is_finite(x) { .Some(x) } else { .None }
+}
+
+pub fn extract_closes(bars: [market_core.Kline]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for bar in bars {
+        if is_finite(bar.close) {
+            out.push(bar.close)
+        }
+    }
+    out
+}
+
+// Sliding-window helper: true when every value in values[start..start+len] is finite.
+fn window_all_finite(values: [f64], start: u64, len: u64) -> bool {
+    let i: u64 = 0
+    while i < len {
+        if !is_finite(values[start + i]) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+fn window_all_present(input: [Option<f64>], start: u64, len: u64) -> bool {
+    let i: u64 = 0
+    while i < len {
+        match input[start + i] {
+            .Some(_) => {}
+            .None => return false
+        }
+        i += 1
+    }
+    true
+}
+
+pub fn sma_opt(input: [Option<f64>], period: u64) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    let n: u64 = input.len()
+    let i: u64 = 0
+    while i < n {
+        if period == 0 || i + 1 < period || !window_all_present(input, i + 1 - period, period) {
+            out.push(.None)
+        } else {
+            let sum: f64 = 0.0
+            let j: u64 = 0
+            while j < period {
+                match input[i + 1 - period + j] {
+                    .Some(v) => sum += v
+                    .None => {}
+                }
+                j += 1
+            }
+            let mean: f64 = sum / period.to_f64()
+            out.push(opt_of(mean))
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn sma(values: [f64], period: u64) -> Vec<Option<f64>> {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    sma_opt(opt, period)
+}
+
+pub fn wma_opt(input: [Option<f64>], period: u64) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    let n: u64 = input.len()
+    let i: u64 = 0
+    while i < n {
+        if period == 0 || i + 1 < period || !window_all_present(input, i + 1 - period, period) {
+            out.push(.None)
+        } else {
+            let weighted: f64 = 0.0
+            let j: u64 = 0
+            while j < period {
+                match input[i + 1 - period + j] {
+                    .Some(v) => weighted += (j + 1).to_f64() * v
+                    .None => {}
+                }
+                j += 1
+            }
+            let denom: f64 = (period * (period + 1) / 2).to_f64()
+            if denom == 0.0 {
+                out.push(.None)
+            } else {
+                out.push(opt_of(weighted / denom))
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn wma(values: [f64], period: u64) -> Vec<Option<f64>> {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    wma_opt(opt, period)
+}
+
+pub fn stdev_opt(input: [Option<f64>], period: u64) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    let n: u64 = input.len()
+    let i: u64 = 0
+    while i < n {
+        if period == 0 || i + 1 < period || !window_all_present(input, i + 1 - period, period) {
+            out.push(.None)
+        } else {
+            let sum: f64 = 0.0
+            let j: u64 = 0
+            while j < period {
+                match input[i + 1 - period + j] {
+                    .Some(v) => sum += v
+                    .None => {}
+                }
+                j += 1
+            }
+            let mean: f64 = sum / period.to_f64()
+            let sq: f64 = 0.0
+            j = 0
+            while j < period {
+                match input[i + 1 - period + j] {
+                    .Some(v) => { let d: f64 = v - mean; sq += d * d }
+                    .None => {}
+                }
+                j += 1
+            }
+            let var: f64 = sq / period.to_f64()
+            if var < 0.0 || !is_finite(var) {
+                out.push(.None)
+            } else {
+                out.push(opt_of(var.sqrt()))
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn stdev(values: [f64], period: u64) -> Vec<Option<f64>> {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    stdev_opt(opt, period)
+}
+
+pub fn bollinger_opt(input: [Option<f64>], period: u64, mult: f64) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+    let basis: Vec<Option<f64>> = sma_opt(input, period)
+    let sd: Vec<Option<f64>> = stdev_opt(input, period)
+    let n: u64 = input.len()
+    let upper: Vec<Option<f64>> = []
+    let lower: Vec<Option<f64>> = []
+    if !is_finite(mult) {
+        let i: u64 = 0
+        while i < n { upper.push(.None); lower.push(.None); i += 1 }
+        return (basis, upper, lower)
+    }
+    let i: u64 = 0
+    while i < n {
+        match (basis[i], sd[i]) {
+            (.Some(b), .Some(s)) => {
+                upper.push(opt_of(b + mult * s))
+                lower.push(opt_of(b - mult * s))
+            }
+            _ => { upper.push(.None); lower.push(.None) }
+        }
+        i += 1
+    }
+    (basis, upper, lower)
+}
+
+pub fn bollinger(values: [f64], period: u64, mult: f64) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    bollinger_opt(opt, period, mult)
+}
+
+// Shared recursive core for EMA and RMA on an Option series.
+// Seeds with the SMA of the first `period` present values, then recurses.
+// Non-present values yield .None and do not advance the state.
+fn smooth_opt(input: [Option<f64>], period: u64, wilder: bool) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    if period == 0 {
+        for _ in input { out.push(.None) }
+        return out
+    }
+    let alpha: f64 = if wilder { 1.0 / period.to_f64() } else { 2.0 / (period.to_f64() + 1.0) }
+    let has_seed: bool = false
+    let seed_sum: f64 = 0.0
+    let seed_count: u64 = 0
+    let last: f64 = 0.0
+    for v in input {
+        match v {
+            .None => out.push(.None)
+            .Some(x) => {
+                if !has_seed {
+                    seed_sum += x
+                    seed_count += 1
+                    if seed_count < period {
+                        out.push(.None)
+                    } else {
+                        last = seed_sum / period.to_f64()
+                        has_seed = true
+                        out.push(opt_of(last))
+                    }
+                } else {
+                    last = alpha * x + (1.0 - alpha) * last
+                    out.push(opt_of(last))
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn ema_opt(input: [Option<f64>], period: u64) -> Vec<Option<f64>> {
+    smooth_opt(input, period, false)
+}
+
+pub fn rma_opt(input: [Option<f64>], period: u64) -> Vec<Option<f64>> {
+    smooth_opt(input, period, true)
+}
+
+pub fn ema(values: [f64], period: u64) -> Vec<Option<f64>> {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    ema_opt(opt, period)
+}
+
+pub fn rma(values: [f64], period: u64) -> Vec<Option<f64>> {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    rma_opt(opt, period)
+}
+
+pub fn highest_opt(input: [Option<f64>], period: u64) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    let n: u64 = input.len()
+    let i: u64 = 0
+    while i < n {
+        if period == 0 || i + 1 < period || !window_all_present(input, i + 1 - period, period) {
+            out.push(.None)
+        } else {
+            let best: f64 = -1.0 / 0.0
+            let j: u64 = 0
+            while j < period {
+                match input[i + 1 - period + j] {
+                    .Some(v) => { if v > best { best = v } }
+                    .None => {}
+                }
+                j += 1
+            }
+            out.push(opt_of(best))
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn lowest_opt(input: [Option<f64>], period: u64) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    let n: u64 = input.len()
+    let i: u64 = 0
+    while i < n {
+        if period == 0 || i + 1 < period || !window_all_present(input, i + 1 - period, period) {
+            out.push(.None)
+        } else {
+            let best: f64 = 1.0 / 0.0
+            let j: u64 = 0
+            while j < period {
+                match input[i + 1 - period + j] {
+                    .Some(v) => { if v < best { best = v } }
+                    .None => {}
+                }
+                j += 1
+            }
+            out.push(opt_of(best))
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn highest(values: [f64], period: u64) -> Vec<Option<f64>> {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    highest_opt(opt, period)
+}
+
+pub fn lowest(values: [f64], period: u64) -> Vec<Option<f64>> {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    lowest_opt(opt, period)
+}
+
+pub fn vwap(bars: [market_core.Kline]) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    let started: bool = false
+    let cur_day: i64 = 0
+    let cum_pv: f64 = 0.0
+    let cum_vol: f64 = 0.0
+    for bar in bars {
+        if !is_finite(bar.high) || !is_finite(bar.low) || !is_finite(bar.close) || !is_finite(bar.volume) {
+            out.push(.None)
+            continue
+        }
+        let dt = market_core.unix_ms_to_utc(bar.open_time_ms)
+        let day_key: i64 = dt.year * 10000 + dt.month.to_i64() * 100 + dt.day.to_i64()
+        if !started || day_key != cur_day {
+            started = true
+            cur_day = day_key
+            cum_pv = 0.0
+            cum_vol = 0.0
+        }
+        let hlc3: f64 = (bar.high + bar.low + bar.close) / 3.0
+        cum_pv += hlc3 * bar.volume
+        cum_vol += bar.volume
+        if cum_vol <= 0.0 {
+            out.push(.None)
+        } else {
+            out.push(opt_of(cum_pv / cum_vol))
+        }
+    }
+    out
+}
+
+pub fn rsi_opt(input: [Option<f64>], period: u64) -> Vec<Option<f64>> {
+    let n: u64 = input.len()
+    let gains: Vec<Option<f64>> = []
+    let losses: Vec<Option<f64>> = []
+    let i: u64 = 0
+    while i < n {
+        if i == 0 {
+            gains.push(.None)
+            losses.push(.None)
+        } else {
+            match (input[i - 1], input[i]) {
+                (.Some(prev), .Some(now)) => {
+                    let d: f64 = now - prev
+                    gains.push(.Some(if d > 0.0 { d } else { 0.0 }))
+                    losses.push(.Some(if d < 0.0 { -d } else { 0.0 }))
+                }
+                _ => { gains.push(.None); losses.push(.None) }
+            }
+        }
+        i += 1
+    }
+    let avg_gain: Vec<Option<f64>> = rma_opt(gains, period)
+    let avg_loss: Vec<Option<f64>> = rma_opt(losses, period)
+    let out: Vec<Option<f64>> = []
+    i = 0
+    while i < n {
+        match (avg_gain[i], avg_loss[i]) {
+            (.Some(g), .Some(l)) => {
+                if l == 0.0 {
+                    out.push(.Some(100.0))
+                } else if g == 0.0 {
+                    out.push(.Some(0.0))
+                } else {
+                    out.push(opt_of(100.0 - 100.0 / (1.0 + g / l)))
+                }
+            }
+            _ => out.push(.None)
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn rsi(values: [f64], period: u64) -> Vec<Option<f64>> {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    rsi_opt(opt, period)
+}
+
+pub fn macd_opt(input: [Option<f64>], fast: u64, slow: u64, signal: u64) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+    let fast_ema: Vec<Option<f64>> = ema_opt(input, fast)
+    let slow_ema: Vec<Option<f64>> = ema_opt(input, slow)
+    let n: u64 = input.len()
+    let line: Vec<Option<f64>> = []
+    let i: u64 = 0
+    while i < n {
+        match (fast_ema[i], slow_ema[i]) {
+            (.Some(f), .Some(s)) => line.push(opt_of(f - s))
+            _ => line.push(.None)
+        }
+        i += 1
+    }
+    let sig: Vec<Option<f64>> = ema_opt(line, signal)
+    let hist: Vec<Option<f64>> = []
+    i = 0
+    while i < n {
+        match (line[i], sig[i]) {
+            (.Some(m), .Some(s)) => hist.push(opt_of(m - s))
+            _ => hist.push(.None)
+        }
+        i += 1
+    }
+    (line, sig, hist)
+}
+
+pub fn macd(values: [f64], fast: u64, slow: u64, signal: u64) -> (Vec<Option<f64>>, Vec<Option<f64>>, Vec<Option<f64>>) {
+    let opt: Vec<Option<f64>> = []
+    for v in values {
+        opt.push(opt_of(v))
+    }
+    macd_opt(opt, fast, slow, signal)
+}
+
+pub fn atr(bars: [market_core.Kline], period: u64) -> Vec<Option<f64>> {
+    let out: Vec<Option<f64>> = []
+    if period == 0 {
+        for _ in bars { out.push(.None) }
+        return out
+    }
+    let has_prev: bool = false
+    let prev_close: f64 = 0.0
+    let seeded: bool = false
+    let seed_sum: f64 = 0.0
+    let seed_count: u64 = 0
+    let last: f64 = 0.0
+    for bar in bars {
+        if !is_finite(bar.high) || !is_finite(bar.low) {
+            out.push(.None)
+            if is_finite(bar.close) {
+                has_prev = true
+                prev_close = bar.close
+            }
+            continue
+        }
+        let range: f64 = bar.high - bar.low
+        let tr: f64 = range
+        if has_prev {
+            let up_gap: f64 = (bar.high - prev_close).abs()
+            let dn_gap: f64 = (bar.low - prev_close).abs()
+            if up_gap > tr { tr = up_gap }
+            if dn_gap > tr { tr = dn_gap }
+        }
+        if is_finite(bar.close) {
+            has_prev = true
+            prev_close = bar.close
+        }
+        if !seeded {
+            seed_sum += tr
+            seed_count += 1
+            if seed_count < period {
+                out.push(.None)
+            } else {
+                last = seed_sum / period.to_f64()
+                seeded = true
+                out.push(opt_of(last))
+            }
+        } else {
+            last = ((period.to_f64() - 1.0) * last + tr) / period.to_f64()
+            out.push(opt_of(last))
+        }
+    }
+    out
+}
+
+pub fn crossover(a: [Option<f64>], b: [Option<f64>]) -> Vec<bool> {
+    let out: Vec<bool> = []
+    let n: u64 = a.len()
+    let i: u64 = 0
+    while i < n {
+        if i == 0 || i >= b.len() {
+            out.push(false)
+        } else {
+            match (a[i - 1], a[i], b[i - 1], b[i]) {
+                (.Some(pa), .Some(ca), .Some(pb), .Some(cb)) => out.push(ca > cb && pa <= pb)
+                _ => out.push(false)
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn crossunder(a: [Option<f64>], b: [Option<f64>]) -> Vec<bool> {
+    let out: Vec<bool> = []
+    let n: u64 = a.len()
+    let i: u64 = 0
+    while i < n {
+        if i == 0 || i >= b.len() {
+            out.push(false)
+        } else {
+            match (a[i - 1], a[i], b[i - 1], b[i]) {
+                (.Some(pa), .Some(ca), .Some(pb), .Some(cb)) => out.push(ca < cb && pa >= pb)
+                _ => out.push(false)
+            }
+        }
+        i += 1
+    }
+    out
+}
