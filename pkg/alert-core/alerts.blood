@@ -1,3 +1,63 @@
 namespace alert_core
 
 pub fn version() -> str { "0.1.0" }
+
+@derive(Copy, Eq, Show) pub enum AlertCondition { CrossAbove, CrossBelow, Crossing }
+
+pub fn AlertCondition.label(c: AlertCondition) -> str {
+    match c {
+        .CrossAbove => "CrossAbove",
+        .CrossBelow => "CrossBelow",
+        .Crossing => "Crossing",
+    }
+}
+
+fn is_finite_f64(x: f64) -> bool {
+    x == x && x != 1.0 / 0.0 && x != -1.0 / 0.0
+}
+
+pub struct AlertRule { pub id: u64, pub symbol: str, pub condition: AlertCondition, pub target_price: f64, pub active: bool, pub once: bool, pub message: str, pub last_triggered_ms: i64 }
+
+pub fn AlertRule.clone_rule(r: AlertRule) -> AlertRule {
+    AlertRule { id: r.id, symbol: r.symbol.clone(), condition: r.condition, target_price: r.target_price, active: r.active, once: r.once, message: r.message.clone(), last_triggered_ms: r.last_triggered_ms }
+}
+
+pub struct AlertTrigger { pub rule_id: u64, pub symbol: str, pub price: f64, pub message: str, pub triggered_ms: i64 }
+
+pub fn AlertTrigger.clone_trigger(t: AlertTrigger) -> AlertTrigger {
+    AlertTrigger { rule_id: t.rule_id, symbol: t.symbol.clone(), price: t.price, message: t.message.clone(), triggered_ms: t.triggered_ms }
+}
+
+pub fn condition_crossed(cond: AlertCondition, target: f64, prev_price: f64, cur_price: f64) -> bool {
+    if !is_finite_f64(target) || !is_finite_f64(prev_price) || !is_finite_f64(cur_price) {
+        return false
+    }
+    match cond {
+        .CrossAbove => prev_price < target && cur_price >= target,
+        .CrossBelow => prev_price > target && cur_price <= target,
+        .Crossing => (prev_price < target && cur_price >= target) || (prev_price > target && cur_price <= target),
+    }
+}
+
+pub fn evaluate_alerts(mut rules: Vec<AlertRule>, symbol: str, prev_price: f64, cur_price: f64, now_ms: i64) -> Vec<AlertTrigger> {
+    let out: Vec<AlertTrigger> = []
+    let idx: u64 = 0
+    while idx < rules.len() {
+        let should_fire: bool = rules[idx].active && rules[idx].symbol == symbol
+            && condition_crossed(rules[idx].condition, rules[idx].target_price, prev_price, cur_price)
+            && !(!rules[idx].once && now_ms == rules[idx].last_triggered_ms)
+        if should_fire {
+            let rule_id: u64 = rules[idx].id
+            let rule_symbol: str = rules[idx].symbol.clone()
+            let rule_message: str = rules[idx].message.clone()
+            let rule_once: bool = rules[idx].once
+            rules[idx].last_triggered_ms = now_ms
+            if rule_once {
+                rules[idx].active = false
+            }
+            out.push(AlertTrigger { rule_id: rule_id, symbol: rule_symbol, price: cur_price, message: rule_message, triggered_ms: now_ms })
+        }
+        idx += 1
+    }
+    out
+}

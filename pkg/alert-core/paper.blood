@@ -1,0 +1,212 @@
+namespace alert_core
+
+@derive(Copy, Eq, Show) pub enum PaperSide { Buy, Sell }
+
+pub fn PaperSide.label(s: PaperSide) -> str {
+    match s {
+        .Buy => "Buy",
+        .Sell => "Sell",
+    }
+}
+
+@derive(Copy, Eq, Show) pub enum PaperError { InvalidQty, InvalidPrice, InsufficientCash, EmptySymbol }
+
+pub struct PaperPosition { pub symbol: str, pub qty: f64, pub avg_entry: f64 }
+
+pub fn PaperPosition.clone_pos(p: PaperPosition) -> PaperPosition {
+    PaperPosition { symbol: p.symbol.clone(), qty: p.qty, avg_entry: p.avg_entry }
+}
+
+pub fn PaperPosition.unrealized_pnl(p: PaperPosition, mark_price: f64) -> f64 {
+    if !is_finite_f64(mark_price) || !is_finite_f64(p.avg_entry) || !is_finite_f64(p.qty) {
+        return 0.0
+    }
+    (mark_price - p.avg_entry) * p.qty
+}
+
+pub struct PaperOrder { pub id: u64, pub symbol: str, pub side: PaperSide, pub qty: f64, pub fill_price: f64, pub realized_pnl: f64, pub timestamp_ms: i64 }
+
+pub fn PaperOrder.clone_order(o: PaperOrder) -> PaperOrder {
+    PaperOrder { id: o.id, symbol: o.symbol.clone(), side: o.side, qty: o.qty, fill_price: o.fill_price, realized_pnl: o.realized_pnl, timestamp_ms: o.timestamp_ms }
+}
+
+pub struct PaperAccount { pub cash: f64, pub realized_pnl: f64, pub next_order_id: u64, pub positions: Vec<PaperPosition>, pub history: Vec<PaperOrder> }
+
+pub fn PaperAccount.new(initial_cash: f64) -> PaperAccount {
+    let cash: f64 = if !is_finite_f64(initial_cash) || initial_cash <= 0.0 { 100000.0 } else { initial_cash }
+    PaperAccount { cash: cash, realized_pnl: 0.0, next_order_id: 1, positions: [], history: [] }
+}
+
+pub fn PaperAccount.find_position(acct: PaperAccount, symbol: str) -> Option<PaperPosition> {
+    let i: u64 = 0
+    while i < acct.positions.len() {
+        if acct.positions[i].symbol == symbol {
+            return .Some(PaperPosition.clone_pos(acct.positions[i]))
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn PaperAccount.place_market_order(mut acct: PaperAccount, symbol: str, side: PaperSide, qty: f64, price: f64, now_ms: i64) -> PaperOrder fails { PaperError } {
+    if symbol.is_empty() {
+        fail .EmptySymbol
+    }
+    if !is_finite_f64(qty) || qty <= 0.0 {
+        fail .InvalidQty
+    }
+    if !is_finite_f64(price) || price <= 0.0 {
+        fail .InvalidPrice
+    }
+    let found_idx: u64 = 0
+    let found: bool = false
+    let i: u64 = 0
+    while i < acct.positions.len() {
+        if acct.positions[i].symbol == symbol {
+            found = true
+            found_idx = i
+            break
+        }
+        i += 1
+    }
+    let notional: f64 = qty * price
+    let old_qty: f64 = if found { acct.positions[found_idx].qty } else { 0.0 }
+    let old_avg: f64 = if found { acct.positions[found_idx].avg_entry } else { 0.0 }
+    if side == .Buy {
+        let needs_long_cash: bool = if !found {
+            true
+        } else if old_qty > 0.0 {
+            true
+        } else if old_qty < 0.0 {
+            qty > -old_qty
+        } else {
+            true
+        }
+        if needs_long_cash && notional > acct.cash {
+            fail .InsufficientCash
+        }
+    }
+    let do_remove: bool = false
+    let do_insert: bool = false
+    let upd_qty: f64 = 0.0
+    let upd_avg: f64 = 0.0
+    let realized: f64 = 0.0
+    if !found {
+        if side == .Buy {
+            do_insert = true
+            upd_qty = qty
+            upd_avg = price
+        } else {
+            do_insert = true
+            upd_qty = -qty
+            upd_avg = price
+        }
+    } else if old_qty > 0.0 {
+        if side == .Buy {
+            upd_qty = old_qty + qty
+            upd_avg = (old_qty * old_avg + qty * price) / (old_qty + qty)
+        } else if old_qty - qty >= 1e-9 {
+            realized = (price - old_avg) * qty
+            upd_qty = old_qty - qty
+            upd_avg = old_avg
+        } else if qty - old_qty >= 1e-9 {
+            realized = (price - old_avg) * old_qty
+            upd_qty = -(qty - old_qty)
+            upd_avg = price
+        } else {
+            realized = (price - old_avg) * old_qty
+            do_remove = true
+        }
+    } else if old_qty < 0.0 {
+        let abs_qty: f64 = -old_qty
+        if side == .Sell {
+            upd_qty = old_qty - qty
+            upd_avg = (abs_qty * old_avg + qty * price) / (abs_qty + qty)
+        } else if abs_qty - qty >= 1e-9 {
+            realized = (old_avg - price) * qty
+            upd_qty = old_qty + qty
+            upd_avg = old_avg
+        } else if qty - abs_qty >= 1e-9 {
+            realized = (old_avg - price) * abs_qty
+            upd_qty = qty - abs_qty
+            upd_avg = price
+        } else {
+            realized = (old_avg - price) * abs_qty
+            do_remove = true
+        }
+    } else {
+        if side == .Buy {
+            do_insert = true
+            upd_qty = qty
+            upd_avg = price
+        } else {
+            do_insert = true
+            upd_qty = -qty
+            upd_avg = price
+        }
+    }
+    if side == .Buy {
+        acct.cash -= notional
+    } else {
+        acct.cash += notional
+    }
+    acct.realized_pnl += realized
+    if do_remove {
+        let kept: Vec<PaperPosition> = []
+        let j: u64 = 0
+        while j < acct.positions.len() {
+            if j != found_idx {
+                kept.push(PaperPosition.clone_pos(acct.positions[j]))
+            }
+            j += 1
+        }
+        acct.positions = kept
+    } else if do_insert {
+        acct.positions.push(PaperPosition { symbol: symbol.clone(), qty: upd_qty, avg_entry: upd_avg })
+    } else if found {
+        acct.positions[found_idx].qty = upd_qty
+        acct.positions[found_idx].avg_entry = upd_avg
+    }
+    let oid: u64 = acct.next_order_id
+    acct.next_order_id += 1
+    let order = PaperOrder { id: oid, symbol: symbol.clone(), side: side, qty: qty, fill_price: price, realized_pnl: realized, timestamp_ms: now_ms }
+    acct.history.push(PaperOrder.clone_order(order))
+    order
+}
+
+pub fn PaperAccount.unrealized_pnl_for(acct: PaperAccount, symbol: str, mark_price: f64) -> f64 {
+    let i: u64 = 0
+    while i < acct.positions.len() {
+        if acct.positions[i].symbol == symbol {
+            return PaperPosition.unrealized_pnl(PaperPosition.clone_pos(acct.positions[i]), mark_price)
+        }
+        i += 1
+    }
+    0.0
+}
+
+pub fn PaperAccount.total_equity(acct: PaperAccount, marks: [(str, f64)]) -> f64 {
+    let total: f64 = acct.cash
+    let i: u64 = 0
+    while i < acct.positions.len() {
+        let sym: str = acct.positions[i].symbol.clone()
+        let qty: f64 = acct.positions[i].qty
+        let avg: f64 = acct.positions[i].avg_entry
+        let use_price: f64 = avg
+        let j: u64 = 0
+        while j < marks.len() {
+            if marks[j].0 == sym {
+                if is_finite_f64(marks[j].1) {
+                    use_price = marks[j].1
+                }
+                break
+            }
+            j += 1
+        }
+        if is_finite_f64(use_price) && is_finite_f64(qty) {
+            total += qty * use_price
+        }
+        i += 1
+    }
+    total
+}

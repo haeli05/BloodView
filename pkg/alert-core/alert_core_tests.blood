@@ -1,0 +1,336 @@
+namespace alert_core
+
+test "version and labels" {
+    assert version() == "0.1.0"
+    assert AlertCondition.label(AlertCondition.CrossAbove) == "CrossAbove"
+    assert AlertCondition.label(AlertCondition.CrossBelow) == "CrossBelow"
+    assert AlertCondition.label(AlertCondition.Crossing) == "Crossing"
+    assert PaperSide.label(PaperSide.Buy) == "Buy"
+    assert PaperSide.label(PaperSide.Sell) == "Sell"
+}
+
+test "clone helpers" {
+    let r = AlertRule { id: 7, symbol: "BTC", condition: AlertCondition.CrossAbove, target_price: 100.0, active: true, once: false, message: "hello", last_triggered_ms: -1 }
+    let rc = AlertRule.clone_rule(r)
+    assert rc.id == 7
+    assert rc.symbol == "BTC"
+    assert rc.condition == AlertCondition.CrossAbove
+    assert rc.target_price == 100.0
+    assert rc.active
+    assert !rc.once
+    assert rc.message == "hello"
+    assert rc.last_triggered_ms == -1
+    let t = AlertTrigger { rule_id: 7, symbol: "BTC", price: 101.0, message: "hello", triggered_ms: 123 }
+    let tc = AlertTrigger.clone_trigger(t)
+    assert tc.rule_id == 7
+    assert tc.symbol == "BTC"
+    assert tc.price == 101.0
+    assert tc.message == "hello"
+    assert tc.triggered_ms == 123
+    let p = PaperPosition { symbol: "AAPL", qty: -2.0, avg_entry: 150.0 }
+    let pc = PaperPosition.clone_pos(p)
+    assert pc.symbol == "AAPL"
+    assert pc.qty == -2.0
+    assert pc.avg_entry == 150.0
+    let o = PaperOrder { id: 3, symbol: "AAPL", side: PaperSide.Buy, qty: 1.0, fill_price: 150.0, realized_pnl: 0.0, timestamp_ms: 42 }
+    let oc = PaperOrder.clone_order(o)
+    assert oc.id == 3
+    assert oc.symbol == "AAPL"
+    assert oc.side == PaperSide.Buy
+    assert oc.qty == 1.0
+    assert oc.fill_price == 150.0
+    assert oc.timestamp_ms == 42
+}
+
+test "condition_crossed cross above" {
+    assert condition_crossed(AlertCondition.CrossAbove, 100.0, 99.0, 100.0)
+    assert condition_crossed(AlertCondition.CrossAbove, 100.0, 99.0, 101.0)
+    assert !condition_crossed(AlertCondition.CrossAbove, 100.0, 99.0, 99.5)
+    assert !condition_crossed(AlertCondition.CrossAbove, 100.0, 100.0, 101.0)
+    assert !condition_crossed(AlertCondition.CrossAbove, 100.0, 101.0, 102.0)
+    assert !condition_crossed(AlertCondition.CrossAbove, 100.0, 101.0, 100.0)
+}
+
+test "condition_crossed cross below" {
+    assert condition_crossed(AlertCondition.CrossBelow, 100.0, 101.0, 100.0)
+    assert condition_crossed(AlertCondition.CrossBelow, 100.0, 101.0, 99.0)
+    assert !condition_crossed(AlertCondition.CrossBelow, 100.0, 101.0, 100.5)
+    assert !condition_crossed(AlertCondition.CrossBelow, 100.0, 100.0, 99.0)
+    assert !condition_crossed(AlertCondition.CrossBelow, 100.0, 99.0, 98.0)
+    assert !condition_crossed(AlertCondition.CrossBelow, 100.0, 99.0, 100.0)
+}
+
+test "condition_crossed crossing" {
+    assert condition_crossed(AlertCondition.Crossing, 100.0, 99.0, 100.0)
+    assert condition_crossed(AlertCondition.Crossing, 100.0, 101.0, 100.0)
+    assert condition_crossed(AlertCondition.Crossing, 100.0, 99.0, 101.0)
+    assert condition_crossed(AlertCondition.Crossing, 100.0, 101.0, 99.0)
+    assert !condition_crossed(AlertCondition.Crossing, 100.0, 99.0, 99.5)
+    assert !condition_crossed(AlertCondition.Crossing, 100.0, 101.0, 100.5)
+    assert !condition_crossed(AlertCondition.Crossing, 100.0, 100.0, 101.0)
+    assert !condition_crossed(AlertCondition.Crossing, 100.0, 100.0, 99.0)
+}
+
+test "condition_crossed non-finite" {
+    assert !condition_crossed(AlertCondition.CrossAbove, 100.0, 99.0, 0.0 / 0.0)
+    assert !condition_crossed(AlertCondition.CrossAbove, 100.0, 0.0 / 0.0, 101.0)
+    assert !condition_crossed(AlertCondition.CrossAbove, 0.0 / 0.0, 99.0, 101.0)
+    assert !condition_crossed(AlertCondition.CrossBelow, 100.0, 101.0, 1.0 / 0.0)
+    assert !condition_crossed(AlertCondition.CrossBelow, 100.0, -1.0 / 0.0, 99.0)
+    assert !condition_crossed(AlertCondition.Crossing, 100.0, 99.0, 1.0 / 0.0)
+    assert !condition_crossed(AlertCondition.Crossing, 1.0 / 0.0, 99.0, 101.0)
+    assert !condition_crossed(AlertCondition.Crossing, -1.0 / 0.0, 99.0, 101.0)
+}
+
+test "evaluate_alerts repeating and dedup" {
+    let rules: Vec<AlertRule> = [AlertRule { id: 1, symbol: "BTC", condition: AlertCondition.CrossAbove, target_price: 100.0, active: true, once: false, message: "above", last_triggered_ms: -1 }]
+    let out = evaluate_alerts(mut rules, "BTC", 99.0, 100.0, 1000)
+    assert out.len() == 1
+    assert out[0].rule_id == 1
+    assert out[0].symbol == "BTC"
+    assert out[0].price == 100.0
+    assert out[0].message == "above"
+    assert out[0].triggered_ms == 1000
+    assert rules[0].active
+    assert rules[0].last_triggered_ms == 1000
+    let dup = evaluate_alerts(mut rules, "BTC", 99.0, 100.0, 1000)
+    assert dup.len() == 0
+    let again = evaluate_alerts(mut rules, "BTC", 99.0, 100.0, 1001)
+    assert again.len() == 1
+    assert again[0].triggered_ms == 1001
+}
+
+test "evaluate_alerts once deactivation" {
+    let rules: Vec<AlertRule> = [AlertRule { id: 2, symbol: "ETH", condition: AlertCondition.CrossBelow, target_price: 100.0, active: true, once: true, message: "below", last_triggered_ms: -1 }]
+    let out = evaluate_alerts(mut rules, "ETH", 101.0, 100.0, 2000)
+    assert out.len() == 1
+    assert !rules[0].active
+    assert rules[0].last_triggered_ms == 2000
+    let later = evaluate_alerts(mut rules, "ETH", 101.0, 99.0, 2001)
+    assert later.len() == 0
+}
+
+test "evaluate_alerts symbol filtering and inactive" {
+    let rules: Vec<AlertRule> = [
+        AlertRule { id: 1, symbol: "BTC", condition: AlertCondition.Crossing, target_price: 100.0, active: true, once: false, message: "btc", last_triggered_ms: -1 },
+        AlertRule { id: 2, symbol: "ETH", condition: AlertCondition.Crossing, target_price: 100.0, active: true, once: false, message: "eth", last_triggered_ms: -1 },
+    ]
+    let eth_out = evaluate_alerts(mut rules, "ETH", 99.0, 101.0, 3000)
+    assert eth_out.len() == 1
+    assert eth_out[0].rule_id == 2
+    let other = evaluate_alerts(mut rules, "SOL", 99.0, 101.0, 3001)
+    assert other.len() == 0
+    let inactive: Vec<AlertRule> = [AlertRule { id: 3, symbol: "BTC", condition: AlertCondition.CrossAbove, target_price: 100.0, active: false, once: false, message: "off", last_triggered_ms: -1 }]
+    let off_out = evaluate_alerts(mut inactive, "BTC", 99.0, 110.0, 3002)
+    assert off_out.len() == 0
+}
+
+test "evaluate_alerts no cross and non-finite" {
+    let rules: Vec<AlertRule> = [AlertRule { id: 1, symbol: "BTC", condition: AlertCondition.CrossAbove, target_price: 100.0, active: true, once: false, message: "above", last_triggered_ms: -1 }]
+    assert evaluate_alerts(mut rules, "BTC", 99.0, 99.5, 4000).len() == 0
+    assert evaluate_alerts(mut rules, "BTC", 101.0, 102.0, 4001).len() == 0
+    assert evaluate_alerts(mut rules, "BTC", 99.0, 0.0 / 0.0, 4002).len() == 0
+    assert evaluate_alerts(mut rules, "BTC", 99.0, 1.0 / 0.0, 4003).len() == 0
+    assert rules[0].last_triggered_ms == -1
+}
+
+test "paper account new defaults" {
+    assert PaperAccount.new(0.0).cash == 100000.0
+    assert PaperAccount.new(-5.0).cash == 100000.0
+    assert PaperAccount.new(0.0 / 0.0).cash == 100000.0
+    assert PaperAccount.new(1.0 / 0.0).cash == 100000.0
+    assert PaperAccount.new(-1.0 / 0.0).cash == 100000.0
+    let a = PaperAccount.new(500.0)
+    assert a.cash == 500.0
+    assert a.realized_pnl == 0.0
+    assert a.next_order_id == 1
+    assert a.positions.len() == 0
+    assert a.history.len() == 0
+}
+
+test "paper open long" {
+    let a = PaperAccount.new(10000.0)
+    let o = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 2.0, 50.0, 1000)?
+    assert o.id == 1
+    assert o.symbol == "AAPL"
+    assert o.side == PaperSide.Buy
+    assert o.qty == 2.0
+    assert o.fill_price == 50.0
+    assert o.realized_pnl == 0.0
+    assert o.timestamp_ms == 1000
+    assert a.cash == 9900.0
+    assert a.realized_pnl == 0.0
+    assert a.next_order_id == 2
+    assert a.positions.len() == 1
+    assert a.positions[0].qty == 2.0
+    assert a.positions[0].avg_entry == 50.0
+    assert a.history.len() == 1
+    match PaperAccount.find_position(a, "AAPL") {
+        .Some(p) => { assert p.qty == 2.0; assert p.avg_entry == 50.0; assert p.symbol == "AAPL" }
+        .None => { assert false }
+    }
+    match PaperAccount.find_position(a, "MSFT") {
+        .Some(p) => { assert p.qty == 999.0 }
+        .None => { assert true }
+    }
+}
+
+test "paper average up" {
+    let a = PaperAccount.new(10000.0)
+    let _o1 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 2.0, 50.0, 1000)?
+    let o2 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 2.0, 100.0, 1001)?
+    assert o2.id == 2
+    assert o2.realized_pnl == 0.0
+    assert a.cash == 9700.0
+    assert a.positions.len() == 1
+    assert a.positions[0].qty == 4.0
+    assert a.positions[0].avg_entry == 75.0
+    assert a.history.len() == 2
+}
+
+test "paper partial close pnl" {
+    let a = PaperAccount.new(10000.0)
+    let _o1 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 10.0, 100.0, 1000)?
+    let o2 = PaperAccount.place_market_order(mut a, "AAPL", .Sell, 4.0, 120.0, 1001)?
+    assert o2.realized_pnl == 80.0
+    assert a.realized_pnl == 80.0
+    assert a.cash == 9480.0
+    assert a.positions.len() == 1
+    assert a.positions[0].qty == 6.0
+    assert a.positions[0].avg_entry == 100.0
+}
+
+test "paper full close removes position" {
+    let a = PaperAccount.new(10000.0)
+    let _o1 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 10.0, 100.0, 1000)?
+    let o2 = PaperAccount.place_market_order(mut a, "AAPL", .Sell, 10.0, 90.0, 1001)?
+    assert o2.realized_pnl == -100.0
+    assert a.realized_pnl == -100.0
+    assert a.cash == 9900.0
+    assert a.positions.len() == 0
+    match PaperAccount.find_position(a, "AAPL") {
+        .Some(p) => { assert p.qty == 999.0 }
+        .None => { assert true }
+    }
+}
+
+test "paper short open and cover profit" {
+    let a = PaperAccount.new(10000.0)
+    let o1 = PaperAccount.place_market_order(mut a, "AAPL", .Sell, 5.0, 100.0, 1000)?
+    assert o1.realized_pnl == 0.0
+    assert a.cash == 10500.0
+    assert a.positions.len() == 1
+    assert a.positions[0].qty == -5.0
+    assert a.positions[0].avg_entry == 100.0
+    let o2 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 5.0, 90.0, 1001)?
+    assert o2.realized_pnl == 50.0
+    assert a.realized_pnl == 50.0
+    assert a.cash == 10050.0
+    assert a.positions.len() == 0
+}
+
+test "paper short cover loss and partial cover" {
+    let a = PaperAccount.new(10000.0)
+    let _o1 = PaperAccount.place_market_order(mut a, "AAPL", .Sell, 10.0, 100.0, 1000)?
+    let o2 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 4.0, 110.0, 1001)?
+    assert o2.realized_pnl == -40.0
+    assert a.realized_pnl == -40.0
+    assert a.cash == 10560.0
+    assert a.positions.len() == 1
+    assert a.positions[0].qty == -6.0
+    assert a.positions[0].avg_entry == 100.0
+    let o3 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 6.0, 110.0, 1002)?
+    assert o3.realized_pnl == -60.0
+    assert a.realized_pnl == -100.0
+    assert a.positions.len() == 0
+}
+
+test "paper short add average" {
+    let a = PaperAccount.new(10000.0)
+    let _o1 = PaperAccount.place_market_order(mut a, "AAPL", .Sell, 5.0, 100.0, 1000)?
+    let _o2 = PaperAccount.place_market_order(mut a, "AAPL", .Sell, 5.0, 120.0, 1001)?
+    assert a.cash == 11100.0
+    assert a.positions.len() == 1
+    assert a.positions[0].qty == -10.0
+    assert a.positions[0].avg_entry == 110.0
+}
+
+test "paper long to short flip" {
+    let a = PaperAccount.new(10000.0)
+    let _o1 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 5.0, 100.0, 1000)?
+    let o2 = PaperAccount.place_market_order(mut a, "AAPL", .Sell, 8.0, 110.0, 1001)?
+    assert o2.realized_pnl == 50.0
+    assert a.realized_pnl == 50.0
+    assert a.cash == 10380.0
+    assert a.positions.len() == 1
+    assert a.positions[0].qty == -3.0
+    assert a.positions[0].avg_entry == 110.0
+}
+
+test "paper short to long flip" {
+    let a = PaperAccount.new(10000.0)
+    let _o1 = PaperAccount.place_market_order(mut a, "AAPL", .Sell, 5.0, 100.0, 1000)?
+    let o2 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 8.0, 90.0, 1001)?
+    assert o2.realized_pnl == 50.0
+    assert a.realized_pnl == 50.0
+    assert a.cash == 9780.0
+    assert a.positions.len() == 1
+    assert a.positions[0].qty == 3.0
+    assert a.positions[0].avg_entry == 90.0
+}
+
+test "paper insufficient cash" {
+    let a = PaperAccount.new(100.0)
+    let is_insufficient: bool = try { PaperAccount.place_market_order(mut a, "AAPL", .Buy, 1.0, 101.0, 1000)?; false } catch { PaperError.InsufficientCash => true, _ => false }
+    assert is_insufficient
+    assert a.cash == 100.0
+    assert a.positions.len() == 0
+    assert a.history.len() == 0
+    let ok = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 2.0, 50.0, 1001)?
+    assert ok.id == 1
+    assert a.cash == 0.0
+}
+
+test "paper invalid qty and price" {
+    let a = PaperAccount.new(10000.0)
+    let zero_qty: bool = try { PaperAccount.place_market_order(mut a, "AAPL", .Buy, 0.0, 100.0, 1000)?; false } catch { PaperError.InvalidQty => true, _ => false }
+    assert zero_qty
+    let neg_qty: bool = try { PaperAccount.place_market_order(mut a, "AAPL", .Buy, -1.0, 100.0, 1000)?; false } catch { PaperError.InvalidQty => true, _ => false }
+    assert neg_qty
+    let nan_qty: bool = try { PaperAccount.place_market_order(mut a, "AAPL", .Buy, 0.0 / 0.0, 100.0, 1000)?; false } catch { PaperError.InvalidQty => true, _ => false }
+    assert nan_qty
+    let inf_qty: bool = try { PaperAccount.place_market_order(mut a, "AAPL", .Buy, 1.0 / 0.0, 100.0, 1000)?; false } catch { PaperError.InvalidQty => true, _ => false }
+    assert inf_qty
+    let zero_price: bool = try { PaperAccount.place_market_order(mut a, "AAPL", .Buy, 1.0, 0.0, 1000)?; false } catch { PaperError.InvalidPrice => true, _ => false }
+    assert zero_price
+    let neg_price: bool = try { PaperAccount.place_market_order(mut a, "AAPL", .Buy, 1.0, -5.0, 1000)?; false } catch { PaperError.InvalidPrice => true, _ => false }
+    assert neg_price
+    let nan_price: bool = try { PaperAccount.place_market_order(mut a, "AAPL", .Buy, 1.0, 0.0 / 0.0, 1000)?; false } catch { PaperError.InvalidPrice => true, _ => false }
+    assert nan_price
+    let empty_sym: bool = try { PaperAccount.place_market_order(mut a, "", .Buy, 1.0, 100.0, 1000)?; false } catch { PaperError.EmptySymbol => true, _ => false }
+    assert empty_sym
+    assert a.cash == 10000.0
+    assert a.positions.len() == 0
+    assert a.history.len() == 0
+}
+
+test "paper unrealized pnl" {
+    assert PaperPosition.unrealized_pnl(PaperPosition { symbol: "AAPL", qty: 10.0, avg_entry: 100.0 }, 120.0) == 200.0
+    assert PaperPosition.unrealized_pnl(PaperPosition { symbol: "AAPL", qty: -5.0, avg_entry: 100.0 }, 110.0) == -50.0
+    assert PaperPosition.unrealized_pnl(PaperPosition { symbol: "AAPL", qty: 10.0, avg_entry: 100.0 }, 0.0 / 0.0) == 0.0
+    assert PaperPosition.unrealized_pnl(PaperPosition { symbol: "AAPL", qty: 10.0, avg_entry: 100.0 }, 1.0 / 0.0) == 0.0
+    let a = PaperAccount.new(10000.0)
+    let _o = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 10.0, 100.0, 1000)?
+    assert PaperAccount.unrealized_pnl_for(a, "AAPL", 120.0) == 200.0
+    assert PaperAccount.unrealized_pnl_for(a, "MSFT", 120.0) == 0.0
+}
+
+test "paper total equity multiple marks" {
+    let a = PaperAccount.new(10000.0)
+    let _o1 = PaperAccount.place_market_order(mut a, "AAPL", .Buy, 10.0, 100.0, 1000)?
+    let _o2 = PaperAccount.place_market_order(mut a, "MSFT", .Sell, 5.0, 200.0, 1001)?
+    assert a.cash == 10000.0
+    assert PaperAccount.total_equity(a, [("AAPL", 150.0), ("MSFT", 180.0)]) == 10600.0
+    assert PaperAccount.total_equity(a, [("AAPL", 150.0)]) == 10500.0
+    assert PaperAccount.total_equity(a, []) == 10000.0
+}
