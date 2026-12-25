@@ -1,31 +1,23 @@
-# Security policy
+# Security Policy
 
-## Reporting a vulnerability
+## Reporting a Vulnerability
 
-Please report it privately through
-[GitHub's private vulnerability reporting](https://github.com/degenview/degenview/security/advisories/new)
-(Security tab, "Report a vulnerability"). Do not open a public issue or discussion for it.
+Please report security issues privately through
+[GitHub's private vulnerability reporting](https://github.com/haeli05/BloodView/security/advisories/new)
+(Security tab -> "Report a vulnerability"). Do not open a public issue or discussion for security bugs.
 
-Include what you found, how to reproduce it, and the version (Settings > About). You will get a
-reply as soon as the maintainer can; this is a one-person project, so please allow some days.
+Include a description of the issue, reproduction steps, and the version (`bloodview --version`).
 
-## What counts
+## Scope
 
-- Anything that lets someone run code on a user's machine or read their keys, portfolio or API
-  tokens: the app, its MCP server, Pine scripts, imported files, the auto-updater.
-- Anything that lets someone put a file in front of the updater, or into a release.
-- Weaknesses in how releases are built and published (the workflows in `.github/`, `tools/`).
+- Issues that allow arbitrary code execution, unintended file access, or disclosure of stored credentials (macOS Keychain entries, session cookies, or auth tokens).
+- SQL injection or corruption in the local SQLite database (`store`).
+- Unsafe behavior in the Pine script lexer, parser, or evaluator (`indicators`).
+- TLS, WebSocket framing, or HTTP parsing issues in market data feeds (`tradingview`, `market`).
 
-## How releases are protected
+## Current Security Posture
 
-Every release is built by a GitHub Actions workflow from a signed tag on `main`, published as an
-immutable GitHub release with a build provenance attestation. Check a download with:
-
-    gh attestation verify <file> --repo degenview/degenview
-
-macOS builds are also signed with a Developer ID and notarized by Apple. The Windows and Linux
-builds are not code-signed; the attestation and the release's SHA-256 digest are what bind them
-to the workflow run. Details: [docs/agent-guides/releases-updates.md](docs/agent-guides/releases-updates.md).
-
-Dependencies are checked for known vulnerabilities, yanked versions and unexpected sources on every
-pull request (`deny.toml`).
+- TradingView credentials (`sessionid`, `sessionid_sign`, `auth_token`) are stored in macOS Keychain through `ui.desktop.CredentialHost` (skipped when `BLOODVIEW_NO_KEYCHAIN=1`) and redacted in `std.Show` output.
+- Local SQLite persistence uses parameterized queries (`exec_params` / `query_params`).
+- Release binaries are currently built locally and ad-hoc signed; automated signed/notarized GitHub release workflows are not yet configured.
+- BloodView does not attempt to bypass Cloudflare, Turnstile, or anti-bot challenges; users complete any browser checks directly.
