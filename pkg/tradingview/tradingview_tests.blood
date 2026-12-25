@@ -439,3 +439,31 @@ test "auth: mask_secret multi-byte UTF-8" {
     assert row_mask.contains("...")
     assert row_mask.starts_with("sess...")
 }
+
+test "extract_auth_from_html handles multi-byte UTF-8 HTML before auth_token" {
+    let html: str = "<html><head><title>TradingView © — ✓ € 🚀</title></head><body>\"auth_token\":\"tok123\",\"username\":\"alice\",\"pro_plan\":\"pro_plus\",\"is_pro\":true</body></html>"
+    match extract_auth_from_html(html) {
+        .Some((token, username, plan, is_pro)) => {
+            assert token == "tok123"
+            assert username == "alice"
+            assert plan == "pro_plus"
+            assert is_pro == true
+        }
+        .None => assert false,
+    }
+}
+
+test "strip_html_tags preserves multi-byte UTF-8 text" {
+    assert strip_html_tags("<em>BTC</em> / EUR — €100 ✓") == "BTC / EUR — €100 ✓"
+}
+
+test "decode_frames rejects non-ASCII malformed header without trapping" {
+    let got_malformed: bool = false
+    try {
+        let _ = decode_frames("€€€")?
+    } catch {
+        FrameError.MalformedHeader => got_malformed = true,
+        _ => assert false,
+    }
+    assert got_malformed == true
+}

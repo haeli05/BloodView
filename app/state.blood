@@ -272,10 +272,10 @@ pub fn has_tv_login(s: AppState) -> bool {
 // crypto-like symbols, Yahoo otherwise).
 fn free_feed_for(sym: str) -> (market_core.DataSource, str) {
     let base: str = short_symbol(sym.clone())
-    if sym.len() >= 8 && sym[0..8] == "BINANCE:" {
+    if sym.starts_with("BINANCE:") {
         return (market_core.DataSource.Binance, sym.clone())
     }
-    if sym.len() >= 8 && sym[0..8] == "binance:" {
+    if sym.starts_with("binance:") {
         return (market_core.DataSource.Binance, sym.clone())
     }
     if base == "BTC" {
@@ -1050,9 +1050,9 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
             if removed { s.dirty_save_watchlist = true }
         }
         .WatchlistSelect(sym) => {
-            let (new_source, new_symbol) = if sym.len() >= 8 && sym[0..8] == "BINANCE:" {
+            let (new_source, new_symbol) = if sym.starts_with("BINANCE:") {
                 (market_core.DataSource.Binance, sym.clone())
-            } else if sym.len() >= 6 && sym[0..6] == "YAHOO:" {
+            } else if sym.starts_with("YAHOO:") {
                 (market_core.DataSource.Yahoo, sym.clone())
             } else if has_tv_login(s) {
                 (market_core.DataSource.TradingView, sym.clone())

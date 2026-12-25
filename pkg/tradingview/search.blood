@@ -23,17 +23,25 @@ pub fn url_encode(s: str) -> str {
 pub fn strip_html_tags(s: str) -> str {
     let out: str = ""
     let in_tag: bool = false
-    for i in 0..s.len() {
-        let c: u64 = s.byte(i).to_u64()
+    let run_start: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c: u8 = s.byte(i)
         if in_tag {
             if c == 62 {
                 in_tag = false
+                run_start = i + 1
             }
         } else if c == 60 {
+            if i > run_start {
+                out.push(s[run_start..i])
+            }
             in_tag = true
-        } else {
-            out.push(s[i..i + 1])
         }
+        i += 1
+    }
+    if !in_tag && run_start < s.len() {
+        out.push(s[run_start..s.len()])
     }
     out
 }

@@ -40,6 +40,10 @@ pub fn encode_heartbeat(id: str) -> str {
     "~h~${id}"
 }
 
+priv fn eq3(raw: str, pos: u64, a: u8, b: u8, c: u8) -> bool {
+    pos + 3 <= raw.len() && raw.byte(pos) == a && raw.byte(pos + 1) == b && raw.byte(pos + 2) == c
+}
+
 pub fn decode_frames(raw: str) -> Vec<TvFrame> fails { FrameError } {
     let frames: Vec<TvFrame> = []
     let pos: u64 = 0
@@ -47,7 +51,7 @@ pub fn decode_frames(raw: str) -> Vec<TvFrame> fails { FrameError } {
         if pos + 3 > raw.len() {
             fail .MalformedHeader
         }
-        if raw[pos..pos + 3] == "~h~" {
+        if eq3(raw, pos, 126u8, 104u8, 126u8) {
             let hb_start: u64 = pos + 3
             let hb_end: u64 = hb_start
             while hb_end < raw.len() && raw.byte(hb_end).to_u64() != 126 {
@@ -57,7 +61,7 @@ pub fn decode_frames(raw: str) -> Vec<TvFrame> fails { FrameError } {
             pos = hb_end
             continue
         }
-        if raw[pos..pos + 3] != "~m~" {
+        if !eq3(raw, pos, 126u8, 109u8, 126u8) {
             fail .MalformedHeader
         }
         let idx: u64 = pos + 3
@@ -85,7 +89,7 @@ pub fn decode_frames(raw: str) -> Vec<TvFrame> fails { FrameError } {
         if idx + 3 > raw.len() {
             fail .MalformedHeader
         }
-        if raw[idx..idx + 3] != "~m~" {
+        if !eq3(raw, idx, 126u8, 109u8, 126u8) {
             fail .MalformedHeader
         }
         idx += 3
