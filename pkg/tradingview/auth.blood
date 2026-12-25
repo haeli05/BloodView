@@ -23,6 +23,134 @@ pub fn build_cookie_header(creds: market_core.TvCredentials) -> str {
     out
 }
 
+priv fn find_key_ci(hay: str, needle: str) -> Option<u64> {
+    if needle.len() == 0 || hay.len() < needle.len() {
+        return .None
+    }
+    let i: u64 = 0
+    while i + needle.len() <= hay.len() {
+        let ok: bool = true
+        let j: u64 = 0
+        while j < needle.len() {
+            let a: u64 = hay.byte(i + j).to_u64()
+            let b: u64 = needle.byte(j).to_u64()
+            let af: u64 = if a >= 65 && a <= 90 { a + 32 } else { a }
+            let bf: u64 = if b >= 65 && b <= 90 { b + 32 } else { b }
+            if af != bf {
+                ok = false
+                break
+            }
+            j += 1
+        }
+        if ok {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn skip_ws(raw: str, idx_in: u64) -> u64 {
+    let idx: u64 = idx_in
+    while idx < raw.len() && (raw.byte(idx) == 32 || raw.byte(idx) == 9 || raw.byte(idx) == 10 || raw.byte(idx) == 13) {
+        idx += 1
+    }
+    idx
+}
+
+priv fn read_kv_value(raw: str, idx_in: u64) -> str {
+    let idx: u64 = skip_ws(raw, idx_in)
+    if idx >= raw.len() {
+        return ""
+    }
+    let quote: u8 = raw.byte(idx)
+    if quote == 34 || quote == 39 {
+        idx += 1
+        let start: u64 = idx
+        while idx < raw.len() && raw.byte(idx) != quote {
+            idx += 1
+        }
+        if idx >= raw.len() {
+            return ""
+        }
+        raw[start..idx].clone()
+    } else {
+        let start: u64 = idx
+        while idx < raw.len() {
+            let b: u8 = raw.byte(idx)
+            if b == 59 || b == 44 || b == 32 || b == 9 || b == 10 || b == 13 || b == 34 || b == 39 || b == 92 || b == 41 || b == 44 {
+                break
+            }
+            idx += 1
+        }
+        let end: u64 = idx
+        while end > start {
+            let b: u8 = raw.byte(end - 1)
+            if b == 34 || b == 39 || b == 92 || b == 59 {
+                end -= 1
+            } else {
+                break
+            }
+        }
+        if end <= start {
+            ""
+        } else {
+            raw[start..end].clone()
+        }
+    }
+}
+
+pub fn parse_cookie_paste(raw: str) -> (str, str, str) {
+    let sessionid: str = match find_key_ci(raw, "sessionid=") {
+        .Some(pos) => read_kv_value(raw, pos + "sessionid=".len()),
+        .None => "",
+    }
+    let sessionid_sign: str = match find_key_ci(raw, "sessionid_sign=") {
+        .Some(pos) => read_kv_value(raw, pos + "sessionid_sign=".len()),
+        .None => "",
+    }
+    let auth_token: str = ""
+    match find_key_ci(raw, "\"auth_token\"") {
+        .Some(pos) => {
+            let idx: u64 = skip_ws(raw, pos + "\"auth_token\"".len())
+            if idx < raw.len() && raw.byte(idx) == 58 {
+                idx = skip_ws(raw, idx + 1)
+                if idx < raw.len() && raw.byte(idx) == 34 {
+                    idx += 1
+                    let start: u64 = idx
+                    while idx < raw.len() && raw.byte(idx) != 34 {
+                        idx += 1
+                    }
+                    if idx < raw.len() && idx > start {
+                        auth_token = raw[start..idx].clone()
+                    }
+                }
+            }
+        }
+        .None => (),
+    }
+    if auth_token.is_empty() {
+        match find_key_ci(raw, "auth_token=") {
+            .Some(pos) => auth_token = read_kv_value(raw, pos + "auth_token=".len()),
+            .None => (),
+        }
+    }
+    (sessionid, sessionid_sign, auth_token)
+}
+
+pub fn mask_secret(raw: str) -> str {
+    if raw.is_empty() {
+        return ""
+    }
+    if raw.len() <= 8 {
+        return "****"
+    }
+    let out: str = raw[0..4].clone()
+    out.push("...")
+    out.push(raw[raw.len() - 4..raw.len()].clone())
+    out
+}
+
 pub fn is_challenge_html(status: u16, body: str) -> bool {
     if status == 403 || status == 503 {
         return true

@@ -1,6 +1,9 @@
 namespace market
 
 pub const BINANCE_KLINES_BASE: str = "https://api.binance.com/api/v3/klines"
+pub const BINANCE_VISION_KLINES_BASE: str = "https://data-api.binance.vision/api/v3/klines"
+pub const BINANCE_TICKER_BASE: str = "https://api.binance.com/api/v3/ticker/24hr"
+pub const BINANCE_VISION_TICKER_BASE: str = "https://data-api.binance.vision/api/v3/ticker/24hr"
 pub const BINANCE_WS_BASE: str = "wss://stream.binance.com:9443/ws"
 
 priv fn bin_prefix_is_binance(t: str) -> bool {
@@ -251,20 +254,12 @@ pub fn parse_binance_ws_kline(json_text: str) -> Option<market_core.Kline> {
     }
 }
 
-pub fn fetch_binance_klines(symbol: str, tf: market_core.Timeframe, limit: u64) -> Vec<market_core.Kline> needs { http.Client } fails { market_core.ProviderError } {
-    let clamped: u64 = if limit == 0 {
-        1
-    } else if limit > 1000 {
-        1000
-    } else {
-        limit
-    }
-    let sym: str = normalize_binance_symbol(symbol)
-    let url: str = BINANCE_KLINES_BASE
+priv fn fetch_binance_klines_base(base: str, sym: str, interval: str, clamped: u64) -> Vec<market_core.Kline> needs { http.Client } fails { market_core.ProviderError } {
+    let url: str = base.clone()
     url.push("?symbol=")
     url.push(sym)
     url.push("&interval=")
-    url.push(market_core.Timeframe.binance_interval(tf))
+    url.push(interval)
     url.push("&limit=")
     std.text.push_u64(mut url, clamped)
     let req: http.ClientRequest = try {
@@ -286,4 +281,158 @@ pub fn fetch_binance_klines(symbol: str, tf: market_core.Timeframe, limit: u64) 
         e => fail .Network { detail: "Binance klines response decode failed" },
     }
     parse_binance_klines(body)?
+}
+
+pub fn fetch_binance_klines(symbol: str, tf: market_core.Timeframe, limit: u64) -> Vec<market_core.Kline> needs { http.Client } fails { market_core.ProviderError } {
+    let clamped: u64 = if limit == 0 {
+        1
+    } else if limit > 1000 {
+        1000
+    } else {
+        limit
+    }
+    let sym: str = normalize_binance_symbol(symbol)
+    let interval: str = market_core.Timeframe.binance_interval(tf)
+    let first: Option<Vec<market_core.Kline>> = try {
+        .Some(fetch_binance_klines_base(BINANCE_KLINES_BASE, sym, interval, clamped)?)
+    } catch {
+        e => .None,
+    }
+    match first {
+        .Some(v) => v,
+        .None => fetch_binance_klines_base(BINANCE_VISION_KLINES_BASE, sym, interval, clamped)?,
+    }
+}
+
+pub fn parse_binance_ticker_24hr(json_text: str, display_symbol: str) -> Option<market_core.Quote> {
+    let value: std.json.Value = try {
+        std.json.decode<std.json.Value>(json_text)?
+    } catch {
+        e => return .None,
+    }
+    if !value.is_object() {
+        return .None
+    }
+    let last: f64 = match value.get_view("lastPrice") {
+        .Some(v) => match bin_value_to_f64(v) {
+            .Some(n) => n,
+            .None => return .None,
+        },
+        .None => return .None,
+    }
+    if !market_core.is_finite_f64(last) || last <= 0.0 {
+        return .None
+    }
+    let change: f64 = match value.get_view("priceChange") {
+        .Some(v) => bin_value_to_f64(v) ?? 0.0,
+        .None => 0.0,
+    }
+    let change_pct: f64 = match value.get_view("priceChangePercent") {
+        .Some(v) => bin_value_to_f64(v) ?? 0.0,
+        .None => 0.0,
+    }
+    let volume: f64 = match value.get_view("volume") {
+        .Some(v) => bin_value_to_f64(v) ?? 0.0,
+        .None => 0.0,
+    }
+    let bid: f64 = match value.get_view("bidPrice") {
+        .Some(v) => bin_value_to_f64(v) ?? 0.0,
+        .None => 0.0,
+    }
+    let ask: f64 = match value.get_view("askPrice") {
+        .Some(v) => bin_value_to_f64(v) ?? 0.0,
+        .None => 0.0,
+    }
+    .Some(market_core.Quote { symbol: display_symbol.clone(), last: last, bid: bid, ask: ask, change: change, change_pct: change_pct, volume: volume, exchange: "BINANCE", description: "", currency: "USDT", update_mode: "", timestamp_ms: 0 })
+}
+
+priv fn fetch_binance_ticker_body(base: str, sym: str) -> Option<str> needs { http.Client } {
+    let url: str = base.clone()
+    url.push("?symbol=")
+    url.push(sym)
+    let req_opt: Option<http.ClientRequest> = try {
+        .Some(http.ClientRequest.get(url).with_header("User-Agent", tradingview.TV_USER_AGENT)?)
+    } catch {
+        e => .None,
+    }
+    let req: http.ClientRequest = match req_opt {
+        .Some(r) => r,
+        .None => return .None,
+    }
+    let resp_opt: Option<http.ClientResponse> = try {
+        .Some(http.Client.execute(req)?)
+    } catch {
+        e => .None,
+    }
+    let resp: http.ClientResponse = match resp_opt {
+        .Some(r) => r,
+        .None => return .None,
+    }
+    if !resp.is_ok() {
+        return .None
+    }
+    let body_opt: Option<str> = try {
+        .Some(resp.text()?)
+    } catch {
+        e => .None,
+    }
+    body_opt
+}
+
+pub fn fetch_binance_quote(symbol: str) -> Option<market_core.Quote> needs { http.Client } {
+    let sym: str = normalize_binance_symbol(symbol)
+    if sym.is_empty() {
+        return .None
+    }
+    let display_symbol: str = if bin_prefix_is_binance(symbol.trim()) {
+        symbol.trim().clone()
+    } else {
+        let d: str = "BINANCE:"
+        d.push(sym)
+        d
+    }
+    match fetch_binance_ticker_body(BINANCE_TICKER_BASE, sym) {
+        .Some(body) => parse_binance_ticker_24hr(body, display_symbol),
+        .None => match fetch_binance_ticker_body(BINANCE_VISION_TICKER_BASE, sym) {
+            .Some(body) => parse_binance_ticker_24hr(body, display_symbol),
+            .None => .None,
+        },
+    }
+}
+
+pub fn quote_from_bars(symbol: str, exchange: str, bars: [market_core.Kline]) -> Option<market_core.Quote> {
+    if bars.len() == 0 {
+        return .None
+    }
+    let latest_idx: u64 = 0
+    for i in 0..bars.len() {
+        if i == 0 || bars[i].open_time_ms > bars[latest_idx].open_time_ms {
+            latest_idx = i
+        }
+    }
+    let last_bar: market_core.Kline = bars[latest_idx]
+    if !market_core.is_finite_f64(last_bar.close) || last_bar.close <= 0.0 {
+        return .None
+    }
+    let prev_idx: u64 = 0
+    let found_flag: bool = false
+    for i in 0..bars.len() {
+        if i != latest_idx && bars[i].open_time_ms < last_bar.open_time_ms && (!found_flag || bars[i].open_time_ms > bars[prev_idx].open_time_ms) {
+            prev_idx = i
+            found_flag = true
+        }
+    }
+    let change: f64 = if found_flag {
+        let prev: f64 = bars[prev_idx].close
+        if market_core.is_finite_f64(prev) && prev > 0.0 { last_bar.close - prev } else { 0.0 }
+    } else {
+        0.0
+    }
+    let change_pct: f64 = if found_flag {
+        let prev: f64 = bars[prev_idx].close
+        if market_core.is_finite_f64(prev) && prev > 0.0 { (last_bar.close - prev) / prev * 100.0 } else { 0.0 }
+    } else {
+        0.0
+    }
+    .Some(market_core.Quote { symbol: symbol.clone(), last: last_bar.close, bid: 0.0, ask: 0.0, change: change, change_pct: change_pct, volume: last_bar.volume, exchange: exchange.clone(), description: "", currency: "", update_mode: "", timestamp_ms: last_bar.open_time_ms })
 }

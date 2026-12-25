@@ -320,3 +320,64 @@ test "search: parse_search_json empty and invalid" {
     assert parse_search_json("not json").len() ==  0
     assert parse_search_json("{\"error\":1}").len() ==  0
 }
+
+test "auth: parse_cookie_paste Cookie header" {
+    let r: (str, str, str) = parse_cookie_paste("Cookie: sessionid=abc123; sessionid_sign=sign456")
+    assert r.0 == "abc123"
+    assert r.1 == "sign456"
+    assert r.2 == ""
+    let r2: (str, str, str) = parse_cookie_paste("sessionid_sign=onlysign; sessionid=first")
+    assert r2.0 == "first"
+    assert r2.1 == "onlysign"
+    let r3: (str, str, str) = parse_cookie_paste("sessionid_sign=onlysign")
+    assert r3.0 == ""
+    assert r3.1 == "onlysign"
+    assert r3.2 == ""
+}
+
+test "auth: parse_cookie_paste curl single and double quotes" {
+    let r: (str, str, str) = parse_cookie_paste("curl -H 'cookie: sessionid=curlabc; sessionid_sign=curlsig' https://www.tradingview.com")
+    assert r.0 == "curlabc"
+    assert r.1 == "curlsig"
+    let r2: (str, str, str) = parse_cookie_paste("curl -H \"cookie: sessionid=dqabc; sessionid_sign=dqsig\" https://www.tradingview.com")
+    assert r2.0 == "dqabc"
+    assert r2.1 == "dqsig"
+    let r3: (str, str, str) = parse_cookie_paste("sessionid=abc'")
+    assert r3.0 == "abc"
+}
+
+test "auth: parse_cookie_paste auth_token json and kv" {
+    let r: (str, str, str) = parse_cookie_paste("{\"auth_token\":\"tok123\"}")
+    assert r.0 == ""
+    assert r.1 == ""
+    assert r.2 == "tok123"
+    let r2: (str, str, str) = parse_cookie_paste("{\"auth_token\" : \"tok spaced\"}")
+    assert r2.2 == "tok spaced"
+    let r3: (str, str, str) = parse_cookie_paste("auth_token=kv-token-1")
+    assert r3.2 == "kv-token-1"
+    let r4: (str, str, str) = parse_cookie_paste("<script>var x = {\"auth_token\":\"htmltok\"}</script>")
+    assert r4.2 == "htmltok"
+}
+
+test "auth: parse_cookie_paste empty and garbage" {
+    let r: (str, str, str) = parse_cookie_paste("")
+    assert r.0 == ""
+    assert r.1 == ""
+    assert r.2 == ""
+    let r2: (str, str, str) = parse_cookie_paste("hello world")
+    assert r2.0 == ""
+    assert r2.1 == ""
+    assert r2.2 == ""
+    let r3: (str, str, str) = parse_cookie_paste("   ")
+    assert r3.0 == ""
+    assert r3.1 == ""
+    assert r3.2 == ""
+}
+
+test "auth: mask_secret" {
+    assert mask_secret("") == ""
+    assert mask_secret("abc") == "****"
+    assert mask_secret("12345678") == "****"
+    assert mask_secret("abcdefghij") == "abcd...ghij"
+    assert mask_secret("123456789") == "1234...6789"
+}

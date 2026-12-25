@@ -206,7 +206,325 @@ pub fn parse_yahoo_chart(json_text: str) -> Vec<market_core.Kline> fails { marke
     bars
 }
 
-pub fn fetch_yahoo_klines(symbol: str, tf: market_core.Timeframe) -> Vec<market_core.Kline> needs { http.Client } fails { market_core.ProviderError } {
+priv fn yah_get_f64(v: std.json.Value, key: str) -> Option<f64> {
+    match v.get_view(key) {
+        .Some(x) => yah_j_num_f64(x),
+        .None => .None,
+    }
+}
+
+priv fn yah_get_str(v: std.json.Value, key: str) -> str {
+    match v.get_view(key) {
+        .Some(x) => match x.as_str() {
+            .Some(s) => s.clone(),
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+pub fn parse_yahoo_quote(json_text: str, raw_symbol: str) -> Option<market_core.Quote> {
+    let value: std.json.Value = try {
+        std.json.decode<std.json.Value>(json_text)?
+    } catch {
+        e => return .None,
+    }
+    let chart: std.json.Value = match value.get_view("chart") {
+        .Some(v) => v.to_owned(),
+        .None => return .None,
+    }
+    if !chart.is_object() {
+        return .None
+    }
+    let result: std.json.Value = match chart.get_view("result") {
+        .Some(v) => v.to_owned(),
+        .None => return .None,
+    }
+    if !result.is_array() || result.len() == 0 {
+        return .None
+    }
+    let first: std.json.Value = match result.at_view(0) {
+        .Some(v) => v.to_owned(),
+        .None => return .None,
+    }
+    if !first.is_object() {
+        return .None
+    }
+    let price_opt: Option<f64> = .None
+    let prev_opt: Option<f64> = .None
+    let volume: f64 = 0.0
+    let description: str = ""
+    let exchange: str = ""
+    let currency: str = ""
+    let meta_opt: Option<std.json.Value> = match first.get_view("meta") {
+        .Some(v) if v.is_object() => .Some(v.to_owned()),
+        .Some(_) => .None,
+        .None => .None,
+    }
+    match meta_opt {
+        .Some(m) => {
+            price_opt = yah_get_f64(m, "regularMarketPrice")
+            let pc: Option<f64> = yah_get_f64(m, "chartPreviousClose")
+            prev_opt = match pc {
+                .Some(v) => .Some(v),
+                .None => yah_get_f64(m, "previousClose"),
+            }
+            volume = yah_get_f64(m, "regularMarketVolume") ?? 0.0
+            description = yah_get_str(m, "shortName")
+            exchange = yah_get_str(m, "exchangeName")
+            currency = yah_get_str(m, "currency")
+        }
+        .None => (),
+    }
+    let use_meta_price: bool = match price_opt {
+        .Some(p) => market_core.is_finite_f64(p) && p > 0.0,
+        .None => false,
+    }
+    if use_meta_price {
+        let last: f64 = match price_opt {
+            .Some(p) => p,
+            .None => 0.0,
+        }
+        let change: f64 = match prev_opt {
+            .Some(prev) => if market_core.is_finite_f64(prev) && prev > 0.0 { last - prev } else { 0.0 },
+            .None => 0.0,
+        }
+        let change_pct: f64 = match prev_opt {
+            .Some(prev) => if market_core.is_finite_f64(prev) && prev > 0.0 { (last - prev) / prev * 100.0 } else { 0.0 },
+            .None => 0.0,
+        }
+        return .Some(market_core.Quote { symbol: raw_symbol.clone(), last: last, bid: 0.0, ask: 0.0, change: change, change_pct: change_pct, volume: volume, exchange: exchange.clone(), description: description.clone(), currency: currency.clone(), update_mode: "", timestamp_ms: 0 })
+    }
+    let bars_opt: Option<Vec<market_core.Kline>> = try {
+        .Some(parse_yahoo_chart(json_text)?)
+    } catch {
+        e => .None,
+    }
+    let bars: Vec<market_core.Kline> = match bars_opt {
+        .Some(b) => b,
+        .None => return .None,
+    }
+    if bars.is_empty() {
+        return .None
+    }
+    let last_bar: market_core.Kline = bars[bars.len() - 1]
+    if !market_core.is_finite_f64(last_bar.close) || last_bar.close <= 0.0 {
+        return .None
+    }
+    let prev_close_opt: Option<f64> = if bars.len() >= 2 {
+        .Some(bars[bars.len() - 2].close)
+    } else {
+        .None
+    }
+    let change: f64 = match prev_close_opt {
+        .Some(prev) => if market_core.is_finite_f64(prev) && prev > 0.0 { last_bar.close - prev } else { 0.0 },
+        .None => 0.0,
+    }
+    let change_pct: f64 = match prev_close_opt {
+        .Some(prev) => if market_core.is_finite_f64(prev) && prev > 0.0 { (last_bar.close - prev) / prev * 100.0 } else { 0.0 },
+        .None => 0.0,
+    }
+    .Some(market_core.Quote { symbol: raw_symbol.clone(), last: last_bar.close, bid: 0.0, ask: 0.0, change: change, change_pct: change_pct, volume: last_bar.volume, exchange: exchange.clone(), description: description.clone(), currency: currency.clone(), update_mode: "", timestamp_ms: last_bar.open_time_ms })
+}
+
+pub fn parse_yahoo_search(json_text: str) -> Vec<market_core.Listing> {
+    let items: Vec<market_core.Listing> = []
+    let value: std.json.Value = try {
+        std.json.decode<std.json.Value>(json_text)?
+    } catch {
+        e => return items,
+    }
+    if !value.is_object() {
+        return items
+    }
+    let quotes: std.json.Value = match value.get_view("quotes") {
+        .Some(v) => v.to_owned(),
+        .None => return items,
+    }
+    if !quotes.is_array() {
+        return items
+    }
+    for i in 0..quotes.len() {
+        match quotes.at_view(i) {
+            .Some(elem) => {
+                if elem.is_object() {
+                    let sym_opt: Option<str> = match elem.get_view("symbol") {
+                        .Some(v) => match v.as_str() {
+                            .Some(s) => .Some(s.clone()),
+                            .None => .None,
+                        },
+                        .None => .None,
+                    }
+                    match sym_opt {
+                        .Some(sym) => {
+                            if !sym.is_empty() {
+                                let desc: str = match elem.get_view("shortname") {
+                                    .Some(v) => match v.as_str() {
+                                        .Some(s) if !s.is_empty() => s.clone(),
+                                        _ => match elem.get_view("longname") {
+                                            .Some(v2) => match v2.as_str() {
+                                                .Some(s2) => s2.clone(),
+                                                .None => "",
+                                            },
+                                            .None => "",
+                                        },
+                                    },
+                                    .None => match elem.get_view("longname") {
+                                        .Some(v2) => match v2.as_str() {
+                                            .Some(s2) => s2.clone(),
+                                            .None => "",
+                                        },
+                                        .None => "",
+                                    },
+                                }
+                                let exch: str = match elem.get_view("exchDisp") {
+                                    .Some(v) => match v.as_str() {
+                                        .Some(s) if !s.is_empty() => s.clone(),
+                                        _ => match elem.get_view("exchange") {
+                                            .Some(v2) => match v2.as_str() {
+                                                .Some(s2) => s2.clone(),
+                                                .None => "",
+                                            },
+                                            .None => "",
+                                        },
+                                    },
+                                    .None => match elem.get_view("exchange") {
+                                        .Some(v2) => match v2.as_str() {
+                                            .Some(s2) => s2.clone(),
+                                            .None => "",
+                                        },
+                                        .None => "",
+                                    },
+                                }
+                                let kind: str = match elem.get_view("quoteType") {
+                                    .Some(v) => match v.as_str() {
+                                        .Some(s) => s.clone(),
+                                        .None => "",
+                                    },
+                                    .None => "",
+                                }
+                                items.push(market_core.Listing { symbol: sym.clone(), exchange: exch.clone(), description: desc.clone(), kind: kind.clone(), currency: "", source: market_core.DataSource.Yahoo })
+                            }
+                        }
+                        .None => (),
+                    }
+                }
+            }
+            .None => (),
+        }
+    }
+    items
+}
+
+priv fn contains_ci(hay: str, needle: str) -> bool {
+    if needle.is_empty() {
+        return true
+    }
+    if hay.len() < needle.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i + needle.len() <= hay.len() {
+        let ok: bool = true
+        let j: u64 = 0
+        while j < needle.len() {
+            let a: u64 = hay.byte(i + j).to_u64()
+            let b: u64 = needle.byte(j).to_u64()
+            let af: u64 = if a >= 65 && a <= 90 { a + 32 } else { a }
+            let bf: u64 = if b >= 65 && b <= 90 { b + 32 } else { b }
+            if af != bf {
+                ok = false
+                break
+            }
+            j += 1
+        }
+        if ok {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn well_known_free_listings(query: str) -> Vec<market_core.Listing> {
+    let all: Vec<market_core.Listing> = []
+    all.push(market_core.Listing { symbol: "BINANCE:BTCUSDT", exchange: "BINANCE", description: "Bitcoin", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "BINANCE:ETHUSDT", exchange: "BINANCE", description: "Ethereum", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "BINANCE:SOLUSDT", exchange: "BINANCE", description: "Solana", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "BINANCE:BNBUSDT", exchange: "BINANCE", description: "BNB", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "BINANCE:XRPUSDT", exchange: "BINANCE", description: "XRP", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "BINANCE:ADAUSDT", exchange: "BINANCE", description: "Cardano", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "BINANCE:DOGEUSDT", exchange: "BINANCE", description: "Dogecoin", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "BINANCE:AVAXUSDT", exchange: "BINANCE", description: "Avalanche", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "BINANCE:DOTUSDT", exchange: "BINANCE", description: "Polkadot", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "BINANCE:LINKUSDT", exchange: "BINANCE", description: "Chainlink", kind: "crypto", currency: "USDT", source: market_core.DataSource.Binance })
+    all.push(market_core.Listing { symbol: "YAHOO:AAPL", exchange: "YAHOO", description: "Apple", kind: "stock", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:MSFT", exchange: "YAHOO", description: "Microsoft", kind: "stock", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:NVDA", exchange: "YAHOO", description: "NVIDIA", kind: "stock", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:AMZN", exchange: "YAHOO", description: "Amazon", kind: "stock", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:GOOGL", exchange: "YAHOO", description: "Alphabet", kind: "stock", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:META", exchange: "YAHOO", description: "Meta", kind: "stock", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:TSLA", exchange: "YAHOO", description: "Tesla", kind: "stock", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:SPY", exchange: "YAHOO", description: "S&P 500", kind: "etf", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:QQQ", exchange: "YAHOO", description: "Nasdaq 100", kind: "etf", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:AMD", exchange: "YAHOO", description: "AMD", kind: "stock", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:VOO", exchange: "YAHOO", description: "S&P 500 ETF", kind: "etf", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:IWM", exchange: "YAHOO", description: "Russell 2000", kind: "etf", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:GLD", exchange: "YAHOO", description: "Gold", kind: "etf", currency: "", source: market_core.DataSource.Yahoo })
+    all.push(market_core.Listing { symbol: "YAHOO:IBIT", exchange: "YAHOO", description: "Bitcoin ETF", kind: "etf", currency: "", source: market_core.DataSource.Yahoo })
+    let q: str = query.trim().clone()
+    if q.is_empty() {
+        return all
+    }
+    let out: Vec<market_core.Listing> = []
+    for entry in all {
+        if contains_ci(entry.symbol, q) || contains_ci(entry.description, q) || contains_ci(entry.exchange, q) {
+            out.push(market_core.Listing { symbol: entry.symbol.clone(), exchange: entry.exchange.clone(), description: entry.description.clone(), kind: entry.kind.clone(), currency: entry.currency.clone(), source: entry.source })
+        }
+    }
+    out
+}
+
+pub fn search_yahoo_symbols(query: str) -> Vec<market_core.Listing> needs { http.Client } {
+    if query.trim().is_empty() {
+        return []
+    }
+    let url: str = "https://query1.finance.yahoo.com/v1/finance/search?q="
+    url.push(tradingview.url_encode(query))
+    url.push("&quotesCount=10&newsCount=0")
+    let req_opt: Option<http.ClientRequest> = try {
+        .Some(http.ClientRequest.get(url).with_header("User-Agent", tradingview.TV_USER_AGENT)?)
+    } catch {
+        e => .None,
+    }
+    let req: http.ClientRequest = match req_opt {
+        .Some(r) => r,
+        .None => return [],
+    }
+    let resp_opt: Option<http.ClientResponse> = try {
+        .Some(http.Client.execute(req)?)
+    } catch {
+        e => .None,
+    }
+    let resp: http.ClientResponse = match resp_opt {
+        .Some(r) => r,
+        .None => return [],
+    }
+    if !resp.is_ok() {
+        return []
+    }
+    let body_opt: Option<str> = try {
+        .Some(resp.text()?)
+    } catch {
+        e => .None,
+    }
+    match body_opt {
+        .Some(b) => parse_yahoo_search(b),
+        .None => [],
+    }
+}
+
+priv fn fetch_yahoo_chart_body(symbol: str, tf: market_core.Timeframe) -> str needs { http.Client } fails { market_core.ProviderError } {
     let sym: str = normalize_yahoo_symbol(symbol)
     if sym.is_empty() {
         fail .Network { detail: "empty Yahoo symbol" }
@@ -236,5 +554,17 @@ pub fn fetch_yahoo_klines(symbol: str, tf: market_core.Timeframe) -> Vec<market_
     } catch {
         e => fail .Network { detail: "Yahoo chart response decode failed" },
     }
+    body
+}
+
+pub fn fetch_yahoo_klines(symbol: str, tf: market_core.Timeframe) -> Vec<market_core.Kline> needs { http.Client } fails { market_core.ProviderError } {
+    let body: str = fetch_yahoo_chart_body(symbol, tf)?
     parse_yahoo_chart(body)?
+}
+
+pub fn fetch_yahoo_klines_and_quote(symbol: str, tf: market_core.Timeframe) -> (Vec<market_core.Kline>, Option<market_core.Quote>) needs { http.Client } fails { market_core.ProviderError } {
+    let body: str = fetch_yahoo_chart_body(symbol, tf)?
+    let bars: Vec<market_core.Kline> = parse_yahoo_chart(body)?
+    let quote: Option<market_core.Quote> = parse_yahoo_quote(body, symbol)
+    (bars, quote)
 }

@@ -24,6 +24,107 @@ priv fn emit_event(s: std.sync.Sink<market_core.MarketEvent>, move ev: market_co
     let _ = s.try_send(move ev)
 }
 
+priv struct FreeChartSlot { pane_id: u64, source: market_core.DataSource, symbol: str, tf: market_core.Timeframe, bars: u64 }
+
+priv fn starts_with_ci(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() {
+        return false
+    }
+    for i in 0..prefix.len() {
+        let a: u64 = s.byte(i).to_u64()
+        let b: u64 = prefix.byte(i).to_u64()
+        let af: u64 = if a >= 65 && a <= 90 { a + 32 } else { a }
+        let bf: u64 = if b >= 65 && b <= 90 { b + 32 } else { b }
+        if af != bf {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_binance_prefixed(s: str) -> bool { starts_with_ci(s, "binance:") }
+
+priv fn is_yahoo_prefixed(s: str) -> bool { starts_with_ci(s, "yahoo:") }
+
+priv fn fetch_free_quote(symbol: str) -> Option<market_core.Quote> needs { http.Client } {
+    if is_binance_prefixed(symbol) {
+        match fetch_binance_quote(symbol.clone()) {
+            .Some(q) => return .Some(q),
+            .None => (),
+        }
+        let bars_opt: Option<Vec<market_core.Kline>> = try {
+            .Some(fetch_binance_klines(symbol, market_core.Timeframe.M15, 1)?)
+        } catch {
+            e => .None,
+        }
+        match bars_opt {
+            .Some(bars) => return quote_from_bars(symbol, "BINANCE", bars),
+            .None => return .None,
+        }
+    }
+    if is_yahoo_prefixed(symbol) {
+        let result_opt: Option<(Vec<market_core.Kline>, Option<market_core.Quote>)> = try {
+            .Some(fetch_yahoo_klines_and_quote(symbol, market_core.Timeframe.M15)?)
+        } catch {
+            e => .None,
+        }
+        match result_opt {
+            .Some((bars, quote)) => {
+                match quote {
+                    .Some(q) => return .Some(q),
+                    .None => return quote_from_bars(symbol, "YAHOO", bars),
+                }
+            }
+            .None => return .None,
+        }
+    }
+    .None
+}
+
+priv fn refresh_binance_chart(event_tx: std.sync.Sink<market_core.MarketEvent>, pane_id: u64, symbol: str, tf: market_core.Timeframe, bars_limit: u64) needs { http.Client } {
+    let fetched: Option<Vec<market_core.Kline>> = try {
+        .Some(fetch_binance_klines(symbol, tf, bars_limit)?)
+    } catch {
+        e => .None,
+    }
+    match fetched {
+        .Some(fetched_bars) => {
+            let qopt: Option<market_core.Quote> = match fetch_binance_quote(symbol.clone()) {
+                .Some(q) => .Some(q),
+                .None => quote_from_bars(symbol, "BINANCE", fetched_bars),
+            }
+            emit_event(event_tx, move market_core.MarketEvent.Snapshot { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: move fetched_bars })
+            match qopt {
+                .Some(q) => emit_event(event_tx, move market_core.MarketEvent.QuoteUpdate { quote: q }),
+                .None => (),
+            }
+        }
+        .None => (),
+    }
+}
+
+priv fn refresh_yahoo_chart(event_tx: std.sync.Sink<market_core.MarketEvent>, pane_id: u64, symbol: str, tf: market_core.Timeframe) needs { http.Client } {
+    let result_opt: Option<(Vec<market_core.Kline>, Option<market_core.Quote>)> = try {
+        .Some(fetch_yahoo_klines_and_quote(symbol, tf)?)
+    } catch {
+        e => .None,
+    }
+    match result_opt {
+        .Some((fetched_bars, quote)) => {
+            let qopt: Option<market_core.Quote> = match quote {
+                .Some(q) => .Some(q),
+                .None => quote_from_bars(symbol, "YAHOO", fetched_bars),
+            }
+            emit_event(event_tx, move market_core.MarketEvent.Snapshot { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: move fetched_bars })
+            match qopt {
+                .Some(q) => emit_event(event_tx, move market_core.MarketEvent.QuoteUpdate { quote: q }),
+                .None => (),
+            }
+        }
+        .None => (),
+    }
+}
+
 pub fn run_market_hub(cmd_rx: std.sync.Channel<HubCommand>, event_tx: std.sync.Sink<market_core.MarketEvent>, initial_creds: market_core.TvCredentials) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client } {
     let tv_cmd_ch: std.sync.Channel<tradingview.TvCommand> = std.sync.Channel.unbounded<tradingview.TvCommand>()
     let tv_sink: std.sync.Sink<tradingview.TvCommand> = tv_cmd_ch.sink()
@@ -31,14 +132,35 @@ pub fn run_market_hub(cmd_rx: std.sync.Channel<HubCommand>, event_tx: std.sync.S
     scope {
         let t: std.tasks.Task<(), std.tasks.NoError> = fork { run_tv_worker_fork(tv_cmd_ch, tv_evt_tx, initial_creds) }
         let shutdown_requested: bool = false
+        let has_tv_creds: bool = !market_core.TvCredentials.is_empty(initial_creds)
+        let free_charts: Vec<FreeChartSlot> = []
+        let watched_free: Vec<str> = []
+        let tick_count: u64 = 0
         while true {
             match cmd_rx.recv_timeout(100_000_000u64) {
                 .Ok(cmd) => {
                     match cmd {
-                        .SetTvCredentials(c) => send_tv_cmd(tv_sink, move tradingview.TvCommand.SetCredentials(c)),
+                        .SetTvCredentials(c) => {
+                            has_tv_creds = !market_core.TvCredentials.is_empty(c)
+                            send_tv_cmd(tv_sink, move tradingview.TvCommand.SetCredentials(market_core.TvCredentials.clone_creds(c)))
+                            if has_tv_creds {
+                                send_tv_cmd(tv_sink, move tradingview.TvCommand.Reconnect)
+                            } else {
+                                emit_event(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.Disconnected))
+                            }
+                        }
                         .SubscribeChart { pane_id, source, symbol, tf, bars } => {
                             match source {
-                                .TradingView => send_tv_cmd(tv_sink, move tradingview.TvCommand.SubscribeChart { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: bars }),
+                                .TradingView => {
+                                    let kept: Vec<FreeChartSlot> = []
+                                    for entry in free_charts {
+                                        if entry.pane_id != pane_id {
+                                            kept.push(FreeChartSlot { pane_id: entry.pane_id, source: entry.source, symbol: entry.symbol.clone(), tf: entry.tf, bars: entry.bars })
+                                        }
+                                    }
+                                    free_charts = kept
+                                    send_tv_cmd(tv_sink, move tradingview.TvCommand.SubscribeChart { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: bars })
+                                }
                                 .Binance => {
                                     let fetched: Option<Vec<market_core.Kline>> = try {
                                         .Some(fetch_binance_klines(symbol, tf, bars)?)
@@ -46,18 +168,54 @@ pub fn run_market_hub(cmd_rx: std.sync.Channel<HubCommand>, event_tx: std.sync.S
                                         e => .None,
                                     }
                                     match fetched {
-                                        .Some(fetched_bars) => emit_event(event_tx, move market_core.MarketEvent.Snapshot { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: move fetched_bars }),
+                                        .Some(fetched_bars) => {
+                                            let qopt: Option<market_core.Quote> = match fetch_binance_quote(symbol.clone()) {
+                                                .Some(q) => .Some(q),
+                                                .None => quote_from_bars(symbol, "BINANCE", fetched_bars),
+                                            }
+                                            let kept: Vec<FreeChartSlot> = []
+                                            for entry in free_charts {
+                                                if entry.pane_id != pane_id {
+                                                    kept.push(FreeChartSlot { pane_id: entry.pane_id, source: entry.source, symbol: entry.symbol.clone(), tf: entry.tf, bars: entry.bars })
+                                                }
+                                            }
+                                            kept.push(FreeChartSlot { pane_id: pane_id, source: market_core.DataSource.Binance, symbol: symbol.clone(), tf: tf, bars: bars })
+                                            free_charts = kept
+                                            emit_event(event_tx, move market_core.MarketEvent.Snapshot { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: move fetched_bars })
+                                            match qopt {
+                                                .Some(q) => emit_event(event_tx, move market_core.MarketEvent.QuoteUpdate { quote: q }),
+                                                .None => (),
+                                            }
+                                        }
                                         .None => emit_event(event_tx, move market_core.MarketEvent.Error { message: "Binance klines failed" }),
                                     }
                                 }
                                 .Yahoo => {
-                                    let fetched: Option<Vec<market_core.Kline>> = try {
-                                        .Some(fetch_yahoo_klines(symbol, tf)?)
+                                    let result_opt: Option<(Vec<market_core.Kline>, Option<market_core.Quote>)> = try {
+                                        .Some(fetch_yahoo_klines_and_quote(symbol, tf)?)
                                     } catch {
                                         e => .None,
                                     }
-                                    match fetched {
-                                        .Some(fetched_bars) => emit_event(event_tx, move market_core.MarketEvent.Snapshot { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: move fetched_bars }),
+                                    match result_opt {
+                                        .Some((fetched_bars, quote)) => {
+                                            let qopt: Option<market_core.Quote> = match quote {
+                                                .Some(q) => .Some(q),
+                                                .None => quote_from_bars(symbol, "YAHOO", fetched_bars),
+                                            }
+                                            let kept: Vec<FreeChartSlot> = []
+                                            for entry in free_charts {
+                                                if entry.pane_id != pane_id {
+                                                    kept.push(FreeChartSlot { pane_id: entry.pane_id, source: entry.source, symbol: entry.symbol.clone(), tf: entry.tf, bars: entry.bars })
+                                                }
+                                            }
+                                            kept.push(FreeChartSlot { pane_id: pane_id, source: market_core.DataSource.Yahoo, symbol: symbol.clone(), tf: tf, bars: bars })
+                                            free_charts = kept
+                                            emit_event(event_tx, move market_core.MarketEvent.Snapshot { pane_id: pane_id, symbol: symbol.clone(), tf: tf, bars: move fetched_bars })
+                                            match qopt {
+                                                .Some(q) => emit_event(event_tx, move market_core.MarketEvent.QuoteUpdate { quote: q }),
+                                                .None => (),
+                                            }
+                                        }
                                         .None => emit_event(event_tx, move market_core.MarketEvent.Error { message: "Yahoo klines failed" }),
                                     }
                                 }
@@ -70,8 +228,50 @@ pub fn run_market_hub(cmd_rx: std.sync.Channel<HubCommand>, event_tx: std.sync.S
                                 _ => (),
                             }
                         }
-                        .WatchSymbols { symbols } => send_tv_cmd(tv_sink, move tradingview.TvCommand.WatchSymbols { symbols: move symbols }),
-                        .Search { source, query } => send_tv_cmd(tv_sink, move tradingview.TvCommand.Search { query: query.clone() }),
+                        .WatchSymbols { symbols } => {
+                            for sym in symbols {
+                                if is_binance_prefixed(sym) || is_yahoo_prefixed(sym) {
+                                    if !watched_free.contains(sym.clone()) {
+                                        watched_free.push(sym.clone())
+                                    }
+                                    match fetch_free_quote(sym.clone()) {
+                                        .Some(q) => emit_event(event_tx, move market_core.MarketEvent.QuoteUpdate { quote: q }),
+                                        .None => (),
+                                    }
+                                }
+                            }
+                            let non_free: Vec<str> = []
+                            for sym in symbols {
+                                if !is_binance_prefixed(sym) && !is_yahoo_prefixed(sym) {
+                                    non_free.push(sym.clone())
+                                }
+                            }
+                            if has_tv_creds && !non_free.is_empty() {
+                                send_tv_cmd(tv_sink, move tradingview.TvCommand.WatchSymbols { symbols: move non_free })
+                            }
+                        }
+                        .Search { source, query } => {
+                            match source {
+                                .TradingView => send_tv_cmd(tv_sink, move tradingview.TvCommand.Search { query: query.clone() }),
+                                _ => {
+                                    let items: Vec<market_core.Listing> = well_known_free_listings(query)
+                                    let live: Vec<market_core.Listing> = search_yahoo_symbols(query)
+                                    for item in live {
+                                        let dup: bool = false
+                                        for existing in items {
+                                            if existing.symbol == item.symbol {
+                                                dup = true
+                                                break
+                                            }
+                                        }
+                                        if !dup {
+                                            items.push(market_core.Listing { symbol: item.symbol.clone(), exchange: item.exchange.clone(), description: item.description.clone(), kind: item.kind.clone(), currency: item.currency.clone(), source: item.source })
+                                        }
+                                    }
+                                    emit_event(event_tx, move market_core.MarketEvent.SearchResults { query: query.clone(), items: move items })
+                                }
+                            }
+                        }
                         .Reconnect => send_tv_cmd(tv_sink, move tradingview.TvCommand.Reconnect),
                         .Shutdown => {
                             send_tv_cmd(tv_sink, move tradingview.TvCommand.Shutdown)
@@ -85,7 +285,28 @@ pub fn run_market_hub(cmd_rx: std.sync.Channel<HubCommand>, event_tx: std.sync.S
                 .Err(e) => {
                     match e {
                         .Closed => break,
-                        .Timeout => (),
+                        .Timeout => {
+                            tick_count += 1
+                            if tick_count % 50 == 0 {
+                                for entry in free_charts {
+                                    match entry.source {
+                                        .Binance => refresh_binance_chart(event_tx, entry.pane_id, entry.symbol.clone(), entry.tf, entry.bars),
+                                        .Yahoo => refresh_yahoo_chart(event_tx, entry.pane_id, entry.symbol.clone(), entry.tf),
+                                        _ => (),
+                                    }
+                                }
+                            }
+                            if tick_count % 150 == 0 {
+                                let limit: u64 = if watched_free.len() > 10 { 10 } else { watched_free.len() }
+                                for i in 0..limit {
+                                    let sym: str = watched_free[i].clone()
+                                    match fetch_free_quote(sym) {
+                                        .Some(q) => emit_event(event_tx, move market_core.MarketEvent.QuoteUpdate { quote: q }),
+                                        .None => (),
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

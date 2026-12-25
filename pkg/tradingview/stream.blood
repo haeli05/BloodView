@@ -105,9 +105,17 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
                     .Shutdown => return,
                     .SetCredentials(c) => {
                         creds = c
+                        if market_core.TvCredentials.is_empty(creds) {
+                            try_emit(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.Disconnected))
+                        }
                     }
                     .Search { query } => do_search(event_tx, query),
-                    .Reconnect => (),
+                    .Reconnect => {
+                        if !market_core.TvCredentials.is_empty(creds) {
+                            pend_is_watch = true
+                            got_trigger = true
+                        }
+                    }
                     .RequestMoreHistory { .. } => (),
                     .SubscribeChart { pane_id, symbol, tf, bars } => {
                         pend_is_watch = false
@@ -192,7 +200,9 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
         try_send_json(mut conn, msg_quote_create_session(qs))
         try_send_json(mut conn, msg_quote_set_fields(qs))
         if pend_is_watch {
-            try_send_json(mut conn, msg_quote_add_symbols(qs, pend_watch.view_of()))
+            if !pend_watch.is_empty() {
+                try_send_json(mut conn, msg_quote_add_symbols(qs, pend_watch.view_of()))
+            }
         } else {
             try_send_json(mut conn, msg_resolve_symbol(cs, chart_sym_id, pend_symbol.clone(), "regular", "splits"))
             try_send_json(mut conn, msg_create_series(cs, chart_series_id, chart_s_id, chart_sym_id, market_core.Timeframe.tv_resolution(pend_tf), pend_bars))
@@ -201,6 +211,7 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
         let poll_done: bool = false
         let pend_from_poll: bool = false
         let reconnect_pending: bool = false
+        let signed_out: bool = false
         while !poll_done {
             match poll_next(mut conn) {
                 .Timeout => {
@@ -213,6 +224,11 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
                                 }
                                 .SetCredentials(c) => {
                                     creds = c
+                                    if market_core.TvCredentials.is_empty(creds) {
+                                        try_emit(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.Disconnected))
+                                        signed_out = true
+                                        poll_done = true
+                                    }
                                 }
                                 .Search { query } => do_search(event_tx, query),
                                 .Reconnect => {
@@ -308,7 +324,9 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
         conn.abort()
         if pend_from_poll || reconnect_pending {
             pending_trigger = true
-        } else {
+        } else if signed_out {
+            ()
+        } else if !market_core.TvCredentials.is_empty(creds) {
             try_emit(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.Error { message: "websocket disconnected" }))
             std.sys.Clock.sleep(std.time.millis(1500))
         }

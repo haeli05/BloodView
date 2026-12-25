@@ -161,3 +161,145 @@ test "drain_events preserves order and count" {
     }
     std.sync.Channel.release(move ch)
 }
+
+test "parse_binance_ticker_24hr valid" {
+    match parse_binance_ticker_24hr("{\"symbol\":\"BTCUSDT\",\"lastPrice\":\"50000.00\",\"priceChange\":\"100.00\",\"priceChangePercent\":\"0.20\",\"volume\":\"123.45\",\"bidPrice\":\"49999.00\",\"askPrice\":\"50001.00\"}", "BINANCE:BTCUSDT") {
+        .Some(q) => {
+            assert q.symbol == "BINANCE:BTCUSDT"
+            assert q.last == 50000.0
+            assert q.change == 100.0
+            assert q.change_pct == 0.20
+            assert q.volume == 123.45
+            assert q.bid == 49999.0
+            assert q.ask == 50001.0
+            assert q.exchange == "BINANCE"
+            assert q.currency == "USDT"
+        }
+        .None => assert false,
+    }
+}
+
+test "parse_binance_ticker_24hr invalid and zero price" {
+    match parse_binance_ticker_24hr("{\"lastPrice\":\"0\"}", "BINANCE:BTCUSDT") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+    match parse_binance_ticker_24hr("{\"lastPrice\":\"not-a-number\"}", "BINANCE:BTCUSDT") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+    match parse_binance_ticker_24hr("{\"priceChange\":\"1\"}", "BINANCE:BTCUSDT") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+    match parse_binance_ticker_24hr("not json", "BINANCE:BTCUSDT") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+}
+
+test "quote_from_bars empty and single" {
+    match quote_from_bars("BTCUSDT", "BINANCE", []) {
+        .Some(_) => assert false,
+        .None => (),
+    }
+    let single: [market_core.Kline] = [market_core.Kline { open_time_ms: 1700000000000, open: 99.0, high: 101.0, low: 98.0, close: 100.0, volume: 5.0, closed: true }]
+    match quote_from_bars("BTCUSDT", "BINANCE", single) {
+        .Some(q) => {
+            assert q.last == 100.0
+            assert q.change == 0.0
+            assert q.change_pct == 0.0
+            assert q.volume == 5.0
+            assert q.timestamp_ms == 1700000000000
+        }
+        .None => assert false,
+    }
+}
+
+test "quote_from_bars multi-bar change" {
+    let bars: [market_core.Kline] = [market_core.Kline { open_time_ms: 1700000000000, open: 99.0, high: 101.0, low: 98.0, close: 100.0, volume: 5.0, closed: true }, market_core.Kline { open_time_ms: 1700000060000, open: 100.0, high: 112.0, low: 100.0, close: 110.0, volume: 7.0, closed: true }]
+    match quote_from_bars("BTCUSDT", "BINANCE", bars) {
+        .Some(q) => {
+            assert q.last == 110.0
+            assert q.change == 10.0
+            assert q.change_pct == 10.0
+            assert q.volume == 7.0
+        }
+        .None => assert false,
+    }
+}
+
+test "parse_yahoo_quote meta fields" {
+    match parse_yahoo_quote("{\"chart\":{\"result\":[{\"meta\":{\"regularMarketPrice\":150.5,\"chartPreviousClose\":149.0,\"regularMarketVolume\":1000,\"shortName\":\"Apple Inc.\",\"exchangeName\":\"NMS\",\"currency\":\"USD\"}}],\"error\":null}}", "AAPL") {
+        .Some(q) => {
+            assert q.symbol == "AAPL"
+            assert q.last == 150.5
+            assert q.change == 1.5
+            assert q.volume == 1000.0
+            assert q.description == "Apple Inc."
+            assert q.exchange == "NMS"
+            assert q.currency == "USD"
+            assert q.change_pct > 1.0 && q.change_pct < 1.01
+        }
+        .None => assert false,
+    }
+}
+
+test "parse_yahoo_quote fallback to bar close" {
+    match parse_yahoo_quote("{\"chart\":{\"result\":[{\"meta\":{\"shortName\":\"Test\",\"exchangeName\":\"NMS\",\"currency\":\"USD\"},\"timestamp\":[1700000000,1700003600],\"indicators\":{\"quote\":[{\"open\":[100.0,104.0],\"high\":[101.0,106.0],\"low\":[99.0,103.0],\"close\":[100.0,105.0],\"volume\":[10,20]}]}}],\"error\":null}}", "TEST") {
+        .Some(q) => {
+            assert q.last == 105.0
+            assert q.change == 5.0
+            assert q.volume == 20.0
+        }
+        .None => assert false,
+    }
+}
+
+test "parse_yahoo_quote invalid" {
+    match parse_yahoo_quote("not json", "AAPL") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+    match parse_yahoo_quote("{\"chart\":{\"result\":[{\"meta\":{\"regularMarketPrice\":0}}],\"error\":null}}", "AAPL") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+    match parse_yahoo_quote("{\"chart\":{\"result\":null,\"error\":null}}", "AAPL") {
+        .Some(_) => assert false,
+        .None => (),
+    }
+}
+
+test "parse_yahoo_search valid" {
+    let items: Vec<market_core.Listing> = parse_yahoo_search("{\"quotes\":[{\"symbol\":\"AAPL\",\"shortname\":\"Apple Inc.\",\"exchDisp\":\"NasdaqGS\",\"quoteType\":\"EQUITY\"},{\"symbol\":\"MSFT\",\"longname\":\"Microsoft Corp\",\"exchange\":\"NMS\",\"quoteType\":\"EQUITY\"}]}")
+    assert items.len() == 2
+    assert items[0].symbol == "AAPL"
+    assert items[0].description == "Apple Inc."
+    assert items[0].exchange == "NasdaqGS"
+    assert items[0].kind == "EQUITY"
+    assert items[0].source == market_core.DataSource.Yahoo
+    assert items[1].symbol == "MSFT"
+    assert items[1].description == "Microsoft Corp"
+    assert items[1].exchange == "NMS"
+}
+
+test "parse_yahoo_search empty and invalid" {
+    assert parse_yahoo_search("{\"quotes\":[]}").len() == 0
+    assert parse_yahoo_search("not json").len() == 0
+    assert parse_yahoo_search("{\"error\":1}").len() == 0
+    assert parse_yahoo_search("{}").len() == 0
+}
+
+test "well_known_free_listings counts and filters" {
+    assert well_known_free_listings("").len() == 24
+    assert well_known_free_listings("   ").len() == 24
+    assert well_known_free_listings("btc").len() == 1
+    assert well_known_free_listings("btc")[0].symbol == "BINANCE:BTCUSDT"
+    assert well_known_free_listings("apple").len() == 1
+    assert well_known_free_listings("apple")[0].symbol == "YAHOO:AAPL"
+    assert well_known_free_listings("nvda").len() == 1
+    assert well_known_free_listings("nvda")[0].symbol == "YAHOO:NVDA"
+    assert well_known_free_listings("BINANCE").len() == 10
+    assert well_known_free_listings("zzz-no-match").len() == 0
+}
