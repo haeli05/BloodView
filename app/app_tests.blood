@@ -1,0 +1,93 @@
+namespace bloodview
+
+priv fn test_draw(s: AppState, mut v: ui.View<AppMsg>) {
+    draw_app(s, mut v)
+}
+
+priv fn test_on(mut s: AppState, move msg: AppMsg, move cmds: ui.Cmds<AppMsg>) -> ui.Cmds<AppMsg> {
+    s.update_pure(msg)
+    cmds
+}
+
+test "app default view renders" {
+    let s = AppState.initial()
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders SymbolPicker modal" {
+    let s = AppState.initial()
+    s.modal = .SymbolPicker
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders TradingViewSettings modal" {
+    let s = AppState.initial()
+    s.modal = .TradingViewSettings
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders Indicators modal" {
+    let s = AppState.initial()
+    s.modal = .Indicators
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders PineDrawer when open" {
+    let s = AppState.initial()
+    s.pine_open = true
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders Quad grid" {
+    let s = AppState.initial()
+    s.grid_mode = chart_core.GridMode.Quad
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders Alerts sidebar tab" {
+    let s = AppState.initial()
+    s.sidebar_open = true
+    s.sidebar_tab = .Alerts
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders Paper sidebar tab" {
+    let s = AppState.initial()
+    s.sidebar_open = true
+    s.sidebar_tab = .Paper
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app dispatches Cmd+K via Scene.input_with" {
+    let s = AppState.initial()
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+    w.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, test_draw, test_on)
+    assert s.modal == .SymbolPicker
+}

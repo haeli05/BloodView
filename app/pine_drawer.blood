@@ -1,0 +1,31 @@
+namespace bloodview
+
+/// 210pt collapsible bottom drawer for Pine script editing.
+pub fn draw_pine_drawer(s: AppState, mut v: ui.View<AppMsg>) {
+    if !s.pine_open { return }
+    v.col("pine-drawer", ui.Box { h: ui.Sizing.Fixed { pt: 210.0 }, w: ui.Sizing.Fill, gap: 6.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        let normal_st = v.style(ui.Style { bg: .None })
+        let field_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(15, 15, 16, 1.0)) })
+        let field_st = ui.FieldSpec { style: field_id }
+        v.text("pine-title", "Pine Script", ui.StyleId.none())
+        if s.pine_name != "" {
+            v.text("pine-name", "Script: ${s.pine_name}", ui.StyleId.none())
+        }
+        v.field("pine-source", "Pine source", s.pine_source, field_st, { move q => AppMsg.PineSourceChanged(q) })
+        v.button_styled("pine-run", "Run", normal_st, AppMsg.PineRun)
+        v.button_styled("pine-save", "Save", normal_st, AppMsg.PineSave)
+        v.button_styled("pine-close", "Close", normal_st, AppMsg.TogglePineDrawer)
+        match s.pine_output {
+            .Some(out) => {
+                if out.errors.len() > 0 {
+                    let i: u64 = 0
+                    while i < out.errors.len() {
+                        v.text("pine-error", "Pine error: ${out.errors[i]}", ui.StyleId.none())
+                        i += 1
+                    }
+                }
+            }
+            .None => {}
+        }
+    }
+}

@@ -1,0 +1,92 @@
+namespace bloodview
+
+priv fn sb_key(prefix: str, idx: u64) -> str {
+    let k = "$prefix-"
+    std.text.push_u64(mut k, idx)
+    k
+}
+
+/// 44pt tool rail on the left: cursor / line tools and Clear drawings.
+pub fn draw_tool_rail(s: AppState, mut v: ui.View<AppMsg>) {
+    v.col("tool-rail", ui.Box { w: ui.Sizing.Fixed { pt: 44.0 }, h: ui.Sizing.Fill, gap: 4.0, pad: ui.Insets.all(4.0) }) { mut v =>
+        let normal_st = v.style(ui.Style { bg: .None })
+        let active_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(200, 16, 24, 1.0)) })
+        v.button_styled("tool-cursor", "Cursor", if s.active_tool == .Cursor { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.Cursor))
+        v.button_styled("tool-trendline", "Trend", if s.active_tool == .TrendLine { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.TrendLine))
+        v.button_styled("tool-hline", "H-Line", if s.active_tool == .HorizontalLine { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.HorizontalLine))
+        v.button_styled("tool-fib", "Fib", if s.active_tool == .FibRetracement { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.FibRetracement))
+        v.button_styled("tool-range", "Range", if s.active_tool == .PriceRange { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.PriceRange))
+        v.button_styled("tool-clear", "Clear", normal_st, AppMsg.ClearDrawings)
+    }
+}
+
+/// 280pt right sidebar with Watchlist, Alerts and Paper tabs.
+pub fn draw_right_sidebar(s: AppState, mut v: ui.View<AppMsg>) {
+    if !s.sidebar_open { return }
+    v.col("right-sidebar", ui.Box { w: ui.Sizing.Fixed { pt: 280.0 }, h: ui.Sizing.Fill, gap: 6.0, pad: ui.Insets.all(8.0) }) { mut v =>
+        let normal_st = v.style(ui.Style { bg: .None })
+        let active_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(200, 16, 24, 1.0)) })
+        let field_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(26, 26, 28, 1.0)) })
+        let field_st = ui.FieldSpec { style: field_id }
+        v.button_styled("tab-watchlist", "Watchlist", if s.sidebar_tab == .Watchlist { active_st } else { normal_st }, AppMsg.SelectSidebarTab(SidebarTab.Watchlist))
+        v.button_styled("tab-alerts", "Alerts", if s.sidebar_tab == .Alerts { active_st } else { normal_st }, AppMsg.SelectSidebarTab(SidebarTab.Alerts))
+        v.button_styled("tab-paper", "Paper", if s.sidebar_tab == .Paper { active_st } else { normal_st }, AppMsg.SelectSidebarTab(SidebarTab.Paper))
+        match s.sidebar_tab {
+            .Watchlist => {
+                v.field("wl-input", "Add symbol", s.watchlist_input, field_st, { move q => AppMsg.WatchlistAddInputChanged(q) })
+                v.button_styled("wl-add", "Add", normal_st, AppMsg.WatchlistAddSubmit)
+                let idx: u64 = 0
+                while idx < s.watchlist.len() {
+                    let sym = s.watchlist[idx].clone()
+                    let quote_text: str = match AppState.find_quote(s, sym.clone()) {
+                        .Some(q) => " ${market_core.format_price(q.last, 2)}",
+                        .None => "",
+                    }
+                    v.button_styled(sb_key("wl-sel", idx), "$sym$quote_text", normal_st, AppMsg.WatchlistSelect(sym.clone()))
+                    v.button_styled(sb_key("wl-rm", idx), "x $sym", normal_st, AppMsg.WatchlistRemove(sym))
+                    idx += 1
+                }
+            }
+            .Alerts => {
+                v.field("alert-price", "Price", s.alert_price_input, field_st, { move q => AppMsg.AlertPriceInputChanged(q) })
+                v.button_styled("alert-add", "Add Alert", normal_st, AppMsg.AlertAddSubmit)
+                let idx: u64 = 0
+                while idx < s.alerts.len() {
+                    let a = s.alerts[idx]
+                    v.text(sb_key("alert-row", idx), "${a.symbol} ${a.condition.label()} ${market_core.format_price(a.target_price, 2)}", ui.StyleId.none())
+                    v.button_styled(sb_key("alert-del", idx), "Delete ${a.symbol}", normal_st, AppMsg.AlertDelete(a.id))
+                    idx += 1
+                }
+                let t: u64 = 0
+                while t < s.alert_triggers.len() {
+                    let trig = s.alert_triggers[t]
+                    v.text(sb_key("alert-log", t), "Triggered: ${trig.symbol} @ ${market_core.format_price(trig.price, 2)}", ui.StyleId.none())
+                    t += 1
+                }
+            }
+            .Paper => {
+                let equity: f64 = s.paper.cash
+                let p: u64 = 0
+                while p < s.paper.positions.len() {
+                    equity += s.paper.positions[p].qty * s.paper.positions[p].avg_entry
+                    p += 1
+                }
+                v.text("paper-cash", "Cash: ${market_core.format_price(s.paper.cash, 2)}", ui.StyleId.none())
+                v.text("paper-pnl", "Realized PnL: ${market_core.format_price(s.paper.realized_pnl, 2)}", ui.StyleId.none())
+                v.text("paper-equity", "Equity: ${market_core.format_price(equity, 2)}", ui.StyleId.none())
+                if s.paper_status != "" {
+                    v.text("paper-status", s.paper_status.clone(), ui.StyleId.none())
+                }
+                v.field("paper-qty", "Qty", s.paper_qty_input, field_st, { move q => AppMsg.PaperQtyInputChanged(q) })
+                v.button_styled("paper-buy", "Buy", normal_st, AppMsg.PaperBuy)
+                v.button_styled("paper-sell", "Sell", normal_st, AppMsg.PaperSell)
+                let idx: u64 = 0
+                while idx < s.paper.positions.len() {
+                    let pos = s.paper.positions[idx]
+                    v.text(sb_key("paper-pos", idx), "${pos.symbol} qty=${market_core.format_price(pos.qty, 2)} avg=${market_core.format_price(pos.avg_entry, 2)}", ui.StyleId.none())
+                    idx += 1
+                }
+            }
+        }
+    }
+}

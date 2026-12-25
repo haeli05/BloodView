@@ -1,5 +1,191 @@
 namespace bloodview
 
-pub fn main() -> u8 {
-    0u8
+priv const VERSION: str = "0.1.0"
+
+pub struct GuiState { state: AppState, pump_pending: bool }
+
+/// Root draw: hotkeys, toolbar, tool rail, chart grid, right sidebar, pine drawer, modals.
+pub fn draw_app(s: AppState, mut v: ui.View<AppMsg>) {
+    v.col("root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, AppMsg.OpenModal(.SymbolPicker))
+        v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, AppMsg.TogglePineDrawer)
+        v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, AppMsg.ToggleSidebar)
+        v.key(.Char { ch: '1' }, ui.Mods { cmd: true }, AppMsg.SetTimeframe(market_core.Timeframe.M1))
+        v.key(.Char { ch: '2' }, ui.Mods { cmd: true }, AppMsg.SetTimeframe(market_core.Timeframe.M5))
+        v.key(.Char { ch: '3' }, ui.Mods { cmd: true }, AppMsg.SetTimeframe(market_core.Timeframe.M15))
+        v.key(.Char { ch: '4' }, ui.Mods { cmd: true }, AppMsg.SetTimeframe(market_core.Timeframe.H1))
+        v.key(.Char { ch: '5' }, ui.Mods { cmd: true }, AppMsg.SetTimeframe(market_core.Timeframe.H4))
+        v.key(.Char { ch: '6' }, ui.Mods { cmd: true }, AppMsg.SetTimeframe(market_core.Timeframe.D1))
+        v.key(.Char { ch: '7' }, ui.Mods { cmd: true }, AppMsg.SetTimeframe(market_core.Timeframe.W1))
+        draw_toolbar(s, mut v)
+        v.row("body", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            draw_tool_rail(s, mut v)
+            v.col("chart-area", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+                let vp = v.vp()
+                let raw_w = vp.w - 44.0 - if s.sidebar_open { 280.0 } else { 0.0 }
+                let raw_h = vp.h - 44.0
+                let area_w = if raw_w < 200.0 { 200.0 } else { raw_w }
+                let area_h = if raw_h < 200.0 { 200.0 } else { raw_h }
+                draw_chart_grid(s, mut v, area_w, area_h)
+                draw_pine_drawer(s, mut v)
+            }
+            draw_right_sidebar(s, mut v)
+        }
+        draw_modal_overlay(s, mut v)
+    }
+}
+
+priv fn runner_draw(_wid: ui.app.Main, gs: GuiState, mut v: ui.View<AppMsg>) {
+    draw_app(gs.state, mut v)
+}
+
+priv fn runner_update(mut gs: GuiState, move msg: AppMsg, mut _cmds: ui.Cmds<AppMsg>) {
+    match msg {
+        .PumpMarket => { gs.pump_pending = true }
+        .SelectSymbol { .. } | .WatchlistSelect(_) => {
+            gs.state.update_pure(msg)
+            gs.state.modal = .None
+        }
+        _ => gs.state.update_pure(msg),
+    }
+}
+
+priv fn gui_shell(_gs: GuiState, mut sh: ui.app.Shell<ui.app.Main, AppMsg>) {
+    sh.window(ui.app.MAIN, "BloodView", 1280.0, 800.0)
+    sh.every("pump", std.time.millis(33), AppMsg.PumpMarket)
+}
+
+priv fn run_hub_task(cmd_ch: std.sync.Channel<market.HubCommand>, evt_tx: std.sync.Sink<market_core.MarketEvent>, creds: market_core.TvCredentials) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client } {
+    market.run_market_hub(cmd_ch, evt_tx, creds)
+}
+
+priv fn flush_dirty(mut gs: GuiState) needs { std.sys.Env, std.sys.Fs, ui.desktop.CredentialHost } {
+    if gs.state.dirty_save_creds {
+        gs.state.dirty_save_creds = false
+        try { store.save_tv_credentials(gs.state.tv_creds)? } catch { e => () }
+    }
+    if gs.state.dirty_clear_creds {
+        gs.state.dirty_clear_creds = false
+        store.clear_tv_credentials()
+    }
+    let want_watchlist = gs.state.dirty_save_watchlist
+    let want_pine = gs.state.dirty_save_pine
+    let want_drawings = gs.state.dirty_save_drawings
+    let want_alerts = gs.state.dirty_save_alerts
+    gs.state.dirty_save_watchlist = false
+    gs.state.dirty_save_pine = false
+    gs.state.dirty_save_drawings = false
+    gs.state.dirty_save_alerts = false
+    if !want_watchlist && !want_pine && !want_drawings && !want_alerts {
+        return
+    }
+    let path = store.default_db_path()
+    try {
+        let st = store.Store.open(path)?
+        if want_watchlist {
+            try { st.save_watchlist(gs.state.watchlist)? } catch { e => () }
+        }
+        if want_pine && gs.state.pine_name != "" {
+            try { st.save_pine_script(gs.state.pine_name.clone(), gs.state.pine_source.clone(), 0)? } catch { e => () }
+        }
+        if want_alerts {
+            let ai: u64 = 0
+            while ai < gs.state.alerts.len() {
+                try { st.save_alert(gs.state.alerts[ai])? } catch { e => () }
+                ai += 1
+            }
+        }
+        if want_drawings {
+            let pi: u64 = 0
+            while pi < gs.state.panes.len() {
+                let di: u64 = 0
+                while di < gs.state.panes[pi].drawings.len() {
+                    try { st.save_drawing(gs.state.panes[pi].drawings[di])? } catch { e => () }
+                    di += 1
+                }
+                pi += 1
+            }
+        }
+        st.close()
+    } catch {
+        e => {}
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let args = std.os.args()
+    if args.len() > 0 && args[0] == "--version" {
+        try { std.sys.Stdio.write_out("BloodView ${VERSION}\n")? } catch { std.sys.IoError { .. } => () }
+        return 0
+    }
+    if args.len() > 0 && args[0] == "--smoke-tv" {
+        let symbol = if args.len() > 1 { args[1].clone() } else { "BTCUSD" }
+        provide { std.tasks.PoolTasks, std.sys.Dns.Live, http.Client.Live, http.DnsLookup, ui.desktop.CredentialHost.Live } {
+            let creds = store.load_tv_credentials()
+            try {
+                let out = tradingview.smoke_test_live(symbol, creds)?
+                std.sys.Stdio.write_out("$out\n")?
+                return 0
+            } catch {
+                e => {
+                    std.sys.Stdio.eprintln("smoke-tv failed")
+                    return 1
+                }
+            }
+        }
+    }
+    provide { ui.WindowHost, std.tasks.PoolTasks, std.sys.Dns.Live, http.Client.Live, http.DnsLookup, ui.desktop.CredentialHost.Live } {
+        let init_state = AppState.initial()
+        let init_creds = store.load_tv_credentials()
+        let hub_creds = market_core.TvCredentials.clone_creds(init_creds)
+        init_state.tv_session_input = init_creds.sessionid.clone()
+        init_state.tv_sign_input = init_creds.sessionid_sign.clone()
+        init_state.tv_token_input = init_creds.auth_token.clone()
+        init_state.tv_creds = init_creds
+        try {
+            let st = store.Store.open(store.default_db_path())?
+            defer st.close()
+            init_state.watchlist = st.load_watchlist()?
+        } catch {
+            e => {}
+        }
+        let cmd_ch: std.sync.Channel<market.HubCommand> = std.sync.Channel.unbounded<market.HubCommand>()
+        let evt_ch: std.sync.Channel<market_core.MarketEvent> = std.sync.Channel.unbounded<market_core.MarketEvent>()
+        let cmd_sink: std.sync.Sink<market.HubCommand> = cmd_ch.sink()
+        let evt_sink: std.sync.Sink<market_core.MarketEvent> = evt_ch.sink()
+        scope {
+            let hub_task: std.tasks.Task<(), std.tasks.NoError> = fork { run_hub_task(cmd_ch, evt_sink, hub_creds) }
+            let r = ui.app.Runner.open<ui.app.Main, AppMsg>()
+            defer r.close()
+            let gs = GuiState { state: init_state, pump_pending: false }
+            let pi: u64 = 0
+            while pi < gs.state.panes.len() {
+                let pane = gs.state.panes[pi]
+                let _ = cmd_sink.try_send(market.HubCommand.SubscribeChart { pane_id: pane.id, source: pane.source, symbol: pane.symbol.clone(), tf: pane.tf, bars: 100 })
+                pi += 1
+            }
+            loop {
+                let alive = r.next(mut gs, gui_shell, runner_draw, runner_update)
+                if gs.pump_pending {
+                    gs.pump_pending = false
+                    let events: Vec<market_core.MarketEvent> = []
+                    market.drain_events(evt_ch, mut events)
+                    while !events.is_empty() {
+                        try { let ev = events.remove(0)?; gs.state.apply_market_event(ev) } catch { std.NotFound {} => () }
+                    }
+                }
+                while !gs.state.pending_commands.is_empty() {
+                    try { let cmd = gs.state.pending_commands.remove(0)?; let _ = cmd_sink.try_send(cmd) } catch { std.NotFound {} => () }
+                }
+                flush_dirty(mut gs)
+                if !alive { break }
+            }
+            std.tasks.Task.join_ok(move hub_task)
+            std.sync.Channel.release(move cmd_ch)
+            std.sync.Sink.release(move evt_sink)
+        }
+        std.sync.Channel.release(move evt_ch)
+        std.sync.Sink.release(move cmd_sink)
+        0
+    }
 }
