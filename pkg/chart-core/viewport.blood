@@ -163,6 +163,35 @@ pub fn Viewport.pan_px(mut vp: Viewport, dx: f32, dy: f32, plot_h: f32) {
     }
 }
 
+pub fn Viewport.zoom_y(mut vp: Viewport, factor: f64) {
+    if !factor.is_finite() || factor <= 0.0 || !vp.price_min.is_finite() || !vp.price_max.is_finite() || vp.price_max <= vp.price_min {
+        return
+    }
+    let f: f64 = if factor < 0.05 { 0.05 } else if factor > 20.0 { 20.0 } else { factor }
+    if vp.log_scale && vp.price_min > 0.0 {
+        let center: f64 = (vp.price_min.ln() + vp.price_max.ln()) / 2.0
+        let half: f64 = ((vp.price_max.ln() - vp.price_min.ln()) / 2.0) * f
+        let clamped_half: f64 = if half < 1e-6 { 1e-6 } else if half > 20.0 { 20.0 } else { half }
+        vp.price_min = (center - clamped_half).exp()
+        vp.price_max = (center + clamped_half).exp()
+    } else {
+        let mid: f64 = (vp.price_min + vp.price_max) / 2.0
+        let half: f64 = ((vp.price_max - vp.price_min) / 2.0) * f
+        let clamped_half: f64 = if half < 1e-9 { 1e-9 } else { half }
+        vp.price_min = mid - clamped_half
+        vp.price_max = mid + clamped_half
+    }
+    vp.auto_scale = false
+}
+
+pub fn Viewport.zoom_y_px(mut vp: Viewport, dy_px: f32) {
+    if !dy_px.is_finite() || dy_px == 0.0 {
+        return
+    }
+    let factor: f64 = ((dy_px.to_f64() / 120.0) * 0.6931471805599453).exp()
+    Viewport.zoom_y(mut vp, factor)
+}
+
 pub fn Viewport.zoom_at(mut vp: Viewport, anchor_x: f32, factor: f32, bar_count: u64, plot_w: f32) {
     if !factor.is_finite() || factor <= 0.0 {
         return

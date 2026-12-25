@@ -381,3 +381,61 @@ test "auth: mask_secret" {
     assert mask_secret("abcdefghij") == "abcd...ghij"
     assert mask_secret("123456789") == "1234...6789"
 }
+
+test "auth: sanitize_secret_input quotes and whitespace" {
+    assert sanitize_secret_input("\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-placeholder\"") == "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-placeholder"
+    assert sanitize_secret_input("'abc123'") == "abc123"
+    assert sanitize_secret_input("  \t abc123 \r\n ") == "abc123"
+    assert sanitize_secret_input("\"'abc123'\"") == "abc123"
+    assert sanitize_secret_input("\"abc123") == "abc123"
+    assert sanitize_secret_input("abc123'") == "abc123"
+    assert sanitize_secret_input("") == ""
+    assert sanitize_secret_input("   ") == ""
+    assert sanitize_secret_input("abc123") == "abc123"
+}
+
+test "auth: sanitize_secret_input TSV row with checkmarks" {
+    assert sanitize_secret_input("sessionid\tsess_val_123\t.tradingview.com\t/\t✓\t✓\tLax") == "sess_val_123"
+    assert sanitize_secret_input("SESSIONID_SIGN\tsign_val_456\t.tradingview.com\t/\t✓\t✓\tLax") == "sign_val_456"
+    assert sanitize_secret_input("sessionid\t\"quoted_val\"\t.tradingview.com") == "quoted_val"
+}
+
+test "auth: sanitize_secret_input space-separated DevTools row" {
+    assert sanitize_secret_input("sessionid abcdef1234567890 .tradingview.com / 3/28/2027 ✓ ✓ Lax") == "abcdef1234567890"
+    assert sanitize_secret_input("sessionid_sign v3:XYZ123= .tradingview.com / ✓ ✓ Lax") == "v3:XYZ123="
+    assert sanitize_secret_input("SESSIONID   \"quoted_space\"   .tradingview.com") == "quoted_space"
+}
+
+test "auth: parse_cookie_paste DevTools TSV" {
+    let r: (str, str, str) = parse_cookie_paste("sessionid\tsess_abc123\t.tradingview.com\t/\t✓\t✓\tLax")
+    assert r.0 == "sess_abc123"
+    assert r.1 == ""
+    assert r.2 == ""
+    let r2: (str, str, str) = parse_cookie_paste("sessionid\tsess_abc123\t.tradingview.com\t/\t✓\t✓\tLax\nsessionid_sign\tsign_def456\t.tradingview.com\t/\t✓\t✓\tLax")
+    assert r2.0 == "sess_abc123"
+    assert r2.1 == "sign_def456"
+    assert r2.2 == ""
+}
+
+test "auth: parse_cookie_paste set_auth_token frame and raw JWT" {
+    let r: (str, str, str) = parse_cookie_paste("~m~72~m~{\"m\":\"set_auth_token\",\"p\":[\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-placeholder\"]}")
+    assert r.2 == "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-placeholder"
+    let r2: (str, str, str) = parse_cookie_paste("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-placeholder")
+    assert r2.0 == ""
+    assert r2.1 == ""
+    assert r2.2 == "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-placeholder"
+    let r3: (str, str, str) = parse_cookie_paste("\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-placeholder\"")
+    assert r3.2 == "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-placeholder"
+    let r4: (str, str, str) = parse_cookie_paste("eyJshort")
+    assert r4.2 == ""
+}
+
+test "auth: mask_secret multi-byte UTF-8" {
+    assert mask_secret("✓✓✓✓✓✓✓✓✓✓") == "✓✓✓✓...✓✓✓✓"
+    assert mask_secret("ab✓✓✓✓✓cd") == "ab✓✓...✓✓cd"
+    assert mask_secret("abcd✓efgh") == "abcd...efgh"
+    assert mask_secret("✓") == "****"
+    let row_mask: str = mask_secret("sessionid\tsess_val_123\t.tradingview.com\t/\t✓\t✓\tLax")
+    assert row_mask.contains("...")
+    assert row_mask.starts_with("sess...")
+}

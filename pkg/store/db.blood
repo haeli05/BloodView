@@ -93,18 +93,32 @@ priv fn drawing_tool_to_str(tool: chart_core.DrawingTool) -> str {
     match tool {
         .Cursor => "Cursor",
         .TrendLine => "TrendLine",
+        .Ray => "Ray",
+        .ExtendedLine => "ExtendedLine",
         .HorizontalLine => "HorizontalLine",
+        .VerticalLine => "VerticalLine",
+        .ParallelChannel => "ParallelChannel",
         .FibRetracement => "FibRetracement",
+        .Rectangle => "Rectangle",
         .PriceRange => "PriceRange",
+        .LongPosition => "LongPosition",
+        .ShortPosition => "ShortPosition",
     }
 }
 
 priv fn drawing_tool_from_str(s: str) -> chart_core.DrawingTool fails { StoreError } {
     if s == "Cursor" { return chart_core.DrawingTool.Cursor }
     if s == "TrendLine" { return chart_core.DrawingTool.TrendLine }
+    if s == "Ray" { return chart_core.DrawingTool.Ray }
+    if s == "ExtendedLine" { return chart_core.DrawingTool.ExtendedLine }
     if s == "HorizontalLine" { return chart_core.DrawingTool.HorizontalLine }
+    if s == "VerticalLine" { return chart_core.DrawingTool.VerticalLine }
+    if s == "ParallelChannel" { return chart_core.DrawingTool.ParallelChannel }
     if s == "FibRetracement" { return chart_core.DrawingTool.FibRetracement }
+    if s == "Rectangle" { return chart_core.DrawingTool.Rectangle }
     if s == "PriceRange" { return chart_core.DrawingTool.PriceRange }
+    if s == "LongPosition" { return chart_core.DrawingTool.LongPosition }
+    if s == "ShortPosition" { return chart_core.DrawingTool.ShortPosition }
     fail StoreError.Sql { detail: "unknown drawing tool" }
 }
 

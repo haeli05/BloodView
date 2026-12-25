@@ -1,14 +1,28 @@
 namespace chart_core
 
-@derive(Copy, Eq, Show) pub enum DrawingTool { Cursor, TrendLine, HorizontalLine, FibRetracement, PriceRange }
+@derive(Copy, Eq, Show) pub enum DrawingTool { Cursor, TrendLine, Ray, ExtendedLine, HorizontalLine, VerticalLine, ParallelChannel, FibRetracement, Rectangle, PriceRange, LongPosition, ShortPosition }
 
 pub fn DrawingTool.label(t: DrawingTool) -> str {
     match t {
         .Cursor => "Cursor",
         .TrendLine => "Trend Line",
+        .Ray => "Ray",
+        .ExtendedLine => "Extended Line",
         .HorizontalLine => "Horizontal Line",
+        .VerticalLine => "Vertical Line",
+        .ParallelChannel => "Parallel Channel",
         .FibRetracement => "Fib Retracement",
+        .Rectangle => "Rectangle",
         .PriceRange => "Price Range",
+        .LongPosition => "Long Position",
+        .ShortPosition => "Short Position",
+    }
+}
+
+pub fn DrawingTool.is_single_click(t: DrawingTool) -> bool {
+    match t {
+        .HorizontalLine | .VerticalLine => true,
+        _ => false,
     }
 }
 

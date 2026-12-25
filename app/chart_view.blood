@@ -211,5 +211,11 @@ pub fn draw_chart_grid(s: AppState, mut v: ui.View<AppMsg>, area_w: f32, area_h:
                 }
             }
         }
+        .Custom { .. } => {
+            v.col("grid", ui.Box { w: .Fill, h: .Fill }) {
+                mut v =>
+                draw_rect_pane(s, mut v, rects, 0)
+            }
+        }
     }
 }

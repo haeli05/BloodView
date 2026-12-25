@@ -390,6 +390,13 @@ pub fn build_pane_mesh(pane: ChartPane, display_bars: [market_core.Kline], indic
     for d in pane.drawings {
         match d.tool {
             .Cursor => {}
+            .Ray => {}
+            .ExtendedLine => {}
+            .VerticalLine => {}
+            .ParallelChannel => {}
+            .Rectangle => {}
+            .LongPosition => {}
+            .ShortPosition => {}
             .HorizontalLine => {
                 let y: f32 = price_to_y(vp_eff, d.p1, main_h)
                 if y >= 0.0 && y <= main_h {

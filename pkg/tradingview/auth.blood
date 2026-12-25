@@ -100,14 +100,185 @@ priv fn read_kv_value(raw: str, idx_in: u64) -> str {
     }
 }
 
-pub fn parse_cookie_paste(raw: str) -> (str, str, str) {
-    let sessionid: str = match find_key_ci(raw, "sessionid=") {
-        .Some(pos) => read_kv_value(raw, pos + "sessionid=".len()),
-        .None => "",
+priv fn trim_ascii_ws(s: str) -> str {
+    let start_v: u64 = 0
+    let end: u64 = s.len()
+    while start_v < end && (s.byte(start_v) == 32 || s.byte(start_v) == 9 || s.byte(start_v) == 10 || s.byte(start_v) == 13) {
+        start_v += 1
     }
-    let sessionid_sign: str = match find_key_ci(raw, "sessionid_sign=") {
-        .Some(pos) => read_kv_value(raw, pos + "sessionid_sign=".len()),
-        .None => "",
+    while end > start_v && (s.byte(end - 1) == 32 || s.byte(end - 1) == 9 || s.byte(end - 1) == 10 || s.byte(end - 1) == 13) {
+        end -= 1
+    }
+    if start_v >= end {
+        return ""
+    }
+    s[start_v..end].clone()
+}
+
+priv fn trim_and_strip_quotes(s: str) -> str {
+    let cur: str = trim_ascii_ws(s)
+    loop {
+        if cur.len() == 0 {
+            return ""
+        }
+        let first: u8 = cur.byte(0)
+        if first == 34 || first == 39 {
+            cur = trim_ascii_ws(cur[1..cur.len()].clone())
+            continue
+        }
+        if cur.len() > 0 && (cur.byte(cur.len() - 1) == 34 || cur.byte(cur.len() - 1) == 39) {
+            cur = trim_ascii_ws(cur[0..cur.len() - 1].clone())
+            continue
+        }
+        break cur
+    }
+}
+
+priv fn ci_eq(a: str, b: str) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    let i: u64 = 0
+    while i < a.len() {
+        let x: u64 = a.byte(i).to_u64()
+        let y: u64 = b.byte(i).to_u64()
+        let xf: u64 = if x >= 65 && x <= 90 { x + 32 } else { x }
+        let yf: u64 = if y >= 65 && y <= 90 { y + 32 } else { y }
+        if xf != yf {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn find_first_sep(s: str) -> Option<u64> {
+    let i: u64 = 0
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == 9 || b == 32 {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn sanitize_secret_input(raw: str) -> str {
+    let trimmed: str = trim_ascii_ws(raw)
+    match find_first_sep(trimmed) {
+        .Some(sep) => {
+            let prefix: str = trimmed[0..sep].clone()
+            if ci_eq(prefix, "sessionid") || ci_eq(prefix, "sessionid_sign") {
+                let rest_start: u64 = sep + 1
+                while rest_start < trimmed.len() && (trimmed.byte(rest_start) == 9 || trimmed.byte(rest_start) == 32) {
+                    rest_start += 1
+                }
+                let end: u64 = rest_start
+                while end < trimmed.len() {
+                    let b: u8 = trimmed.byte(end)
+                    if b == 9 || b == 32 || b == 10 || b == 13 {
+                        break
+                    }
+                    end += 1
+                }
+                return trim_and_strip_quotes(trimmed[rest_start..end].clone())
+            }
+        }
+        .None => (),
+    }
+    trim_and_strip_quotes(raw)
+}
+
+priv fn parse_ws_set_auth_token(raw: str) -> Option<str> {
+    let pos: u64 = match find_key_ci(raw, "\"set_auth_token\"") {
+        .Some(p) => p,
+        .None => return .None,
+    }
+    let needle: str = "\"p\""
+    let search: u64 = pos + needle.len()
+    let p_pos: Option<u64> = .None
+    while search + needle.len() <= raw.len() {
+        if raw[search..search + needle.len()] == needle {
+            p_pos = .Some(search)
+            break
+        }
+        search += 1
+    }
+    let p_start: u64 = match p_pos {
+        .Some(v) => v + needle.len(),
+        .None => return .None,
+    }
+    let idx: u64 = p_start
+    while idx < raw.len() && raw.byte(idx) != 91 {
+        idx += 1
+    }
+    if idx >= raw.len() {
+        return .None
+    }
+    idx += 1
+    while idx < raw.len() && raw.byte(idx) != 34 {
+        idx += 1
+    }
+    if idx >= raw.len() {
+        return .None
+    }
+    idx += 1
+    let start: u64 = idx
+    while idx < raw.len() && raw.byte(idx) != 34 {
+        idx += 1
+    }
+    if idx >= raw.len() || idx == start {
+        return .None
+    }
+    .Some(raw[start..idx].clone())
+}
+
+pub fn parse_cookie_paste(raw: str) -> (str, str, str) {
+    let sessionid: str = ""
+    let sessionid_sign: str = ""
+    let tsv_found: bool = false
+    let lines: Vec<str> = raw.split("\n")
+    for line in lines {
+        let cols: Vec<str> = line.split("\t")
+        if cols.len() >= 2 {
+            let name: str = trim_ascii_ws(cols[0])
+            if ci_eq(name, "sessionid") {
+                sessionid = sanitize_secret_input(cols[1])
+                tsv_found = true
+            } else if ci_eq(name, "sessionid_sign") {
+                sessionid_sign = sanitize_secret_input(cols[1])
+                tsv_found = true
+            }
+        }
+    }
+    if !tsv_found {
+        match find_key_ci(raw, "sessionid=") {
+            .Some(pos) => sessionid = read_kv_value(raw, pos + "sessionid=".len()),
+            .None => (),
+        }
+        match find_key_ci(raw, "sessionid_sign=") {
+            .Some(pos) => sessionid_sign = read_kv_value(raw, pos + "sessionid_sign=".len()),
+            .None => (),
+        }
+    } else {
+        if sessionid.is_empty() {
+            match find_key_ci(raw, "sessionid=") {
+                .Some(pos) => {
+                    let v: str = read_kv_value(raw, pos + "sessionid=".len())
+                    if v != "" && !raw.contains("sessionid_sign=") {
+                        sessionid = v
+                    }
+                }
+                .None => (),
+            }
+        }
+        if sessionid_sign.is_empty() {
+            match find_key_ci(raw, "sessionid_sign=") {
+                .Some(pos) => sessionid_sign = read_kv_value(raw, pos + "sessionid_sign=".len()),
+                .None => (),
+            }
+        }
     }
     let auth_token: str = ""
     match find_key_ci(raw, "\"auth_token\"") {
@@ -135,6 +306,31 @@ pub fn parse_cookie_paste(raw: str) -> (str, str, str) {
             .None => (),
         }
     }
+    if auth_token.is_empty() {
+        match parse_ws_set_auth_token(raw) {
+            .Some(t) => auth_token = t,
+            .None => (),
+        }
+    }
+    if auth_token.is_empty() {
+        let cleaned: str = sanitize_secret_input(raw)
+        let dots: u64 = 0
+        let has_ws: bool = false
+        let k: u64 = 0
+        while k < cleaned.len() {
+            let b: u8 = cleaned.byte(k)
+            if b == 46 {
+                dots += 1
+            }
+            if b == 32 || b == 9 || b == 10 || b == 13 {
+                has_ws = true
+            }
+            k += 1
+        }
+        if !has_ws && cleaned.len() > 40 && dots >= 2 && cleaned.starts_with("eyJ") {
+            auth_token = cleaned
+        }
+    }
     (sessionid, sessionid_sign, auth_token)
 }
 
@@ -142,12 +338,22 @@ pub fn mask_secret(raw: str) -> str {
     if raw.is_empty() {
         return ""
     }
-    if raw.len() <= 8 {
+    let boundaries: Vec<u64> = []
+    let i: u64 = 0
+    while i < raw.len() {
+        if i == 0 || (raw.byte(i) & 0xC0) != 0x80 {
+            boundaries.push(i)
+        }
+        i += 1
+    }
+    if boundaries.len() <= 8 {
         return "****"
     }
-    let out: str = raw[0..4].clone()
+    let first_end: u64 = boundaries[4]
+    let last_start: u64 = boundaries[boundaries.len() - 4]
+    let out: str = raw[0..first_end].clone()
     out.push("...")
-    out.push(raw[raw.len() - 4..raw.len()].clone())
+    out.push(raw[last_start..raw.len()].clone())
     out
 }
 
@@ -260,28 +466,7 @@ pub fn extract_auth_from_html(body: str) -> Option<(str, str, str, bool)> {
     .Some((token, username, plan, is_pro))
 }
 
-pub fn resolve_auth(creds: market_core.TvCredentials) -> TvAuthSession needs { http.Client } fails { market_core.ProviderError } {
-    if !creds.auth_token.is_empty() && creds.auth_token != "unauthorized_user_token" {
-        return TvAuthSession {
-            auth_token: creds.auth_token.clone(),
-            username: "",
-            plan: "",
-            is_pro: true,
-            ws_url: TV_PRO_WS_URL.clone(),
-            cookie_header: build_cookie_header(creds),
-        }
-    }
-    if creds.sessionid.is_empty() {
-        return TvAuthSession {
-            auth_token: "unauthorized_user_token",
-            username: "",
-            plan: "",
-            is_pro: false,
-            ws_url: TV_FREE_WS_URL.clone(),
-            cookie_header: "",
-        }
-    }
-    let cookie: str = build_cookie_header(creds)
+priv fn fetch_auth_with_cookie(cookie: str) -> TvAuthSession needs { http.Client } fails { market_core.ProviderError } {
     let req: http.ClientRequest = try {
         http.ClientRequest.get("https://www.tradingview.com/chart/")
             .with_header("Cookie", cookie)?
@@ -317,4 +502,46 @@ pub fn resolve_auth(creds: market_core.TvCredentials) -> TvAuthSession needs { h
         }
         .None => fail .Auth { detail: "auth token not found" },
     }
+}
+
+pub fn resolve_auth(creds: market_core.TvCredentials) -> TvAuthSession needs { http.Client } fails { market_core.ProviderError } {
+    let clean_creds: market_core.TvCredentials = market_core.TvCredentials {
+        sessionid: sanitize_secret_input(creds.sessionid),
+        sessionid_sign: sanitize_secret_input(creds.sessionid_sign),
+        auth_token: sanitize_secret_input(creds.auth_token),
+    }
+    if !clean_creds.auth_token.is_empty() && clean_creds.auth_token != "unauthorized_user_token" {
+        return TvAuthSession {
+            auth_token: clean_creds.auth_token.clone(),
+            username: "",
+            plan: "",
+            is_pro: true,
+            ws_url: TV_PRO_WS_URL.clone(),
+            cookie_header: build_cookie_header(clean_creds),
+        }
+    }
+    if clean_creds.sessionid.is_empty() {
+        return TvAuthSession {
+            auth_token: "unauthorized_user_token",
+            username: "",
+            plan: "",
+            is_pro: false,
+            ws_url: TV_FREE_WS_URL.clone(),
+            cookie_header: "",
+        }
+    }
+    let cookie: str = build_cookie_header(clean_creds)
+    return fetch_auth_with_cookie(cookie)?
+}
+
+pub fn resolve_auth_from_cookies(creds: market_core.TvCredentials) -> TvAuthSession needs { http.Client } fails { market_core.ProviderError } {
+    let clean_creds: market_core.TvCredentials = market_core.TvCredentials {
+        sessionid: sanitize_secret_input(creds.sessionid),
+        sessionid_sign: sanitize_secret_input(creds.sessionid_sign),
+        auth_token: "",
+    }
+    if clean_creds.sessionid.is_empty() {
+        fail .Auth { detail: "sessionid missing" }
+    }
+    return fetch_auth_with_cookie(build_cookie_header(clean_creds))?
 }

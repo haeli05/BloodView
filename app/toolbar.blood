@@ -94,6 +94,7 @@ pub fn draw_toolbar(s: AppState, mut v: ui.View<AppMsg>) {
             .SplitV => "1x2",
             .SplitH => "2x1",
             .Quad => "2x2",
+            .Custom { cols, rows } => "${rows}x${cols}",
         }
         v.button_styled("grid-btn", grid_label.clone(), idle_btn, AppMsg.CycleGridMode)
         v.button_styled("pine-btn", "Pine", if s.pine_open { active_btn } else { idle_btn }, AppMsg.TogglePineDrawer)

@@ -83,6 +83,47 @@ priv fn do_search(event_tx: std.sync.Sink<market_core.MarketEvent>, query: str) 
     return
 }
 
+priv fn try_connect_ws(url: str, headers: Vec<(str, str)>) -> Option<http.WsConn> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    try {
+        .Some(http.WsConn.connect(url, headers.view_of(), .None, http.WsDialConfig {})?)
+    } catch {
+        e => .None,
+    }
+}
+
+priv fn connect_with_pro_fallback(move auth: TvAuthSession, creds: market_core.TvCredentials) -> (Option<http.WsConn>, TvAuthSession) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client } {
+    let first: Option<http.WsConn> = try_connect_ws(auth.ws_url, build_ws_headers(auth))
+    match first {
+        .Some(c) => (.Some(c), auth),
+        .None => {
+            let direct_token: str = sanitize_secret_input(creds.auth_token)
+            let is_direct: bool = !direct_token.is_empty() && direct_token != "unauthorized_user_token"
+            if auth.ws_url != TV_PRO_WS_URL || !is_direct {
+                (.None, auth)
+            } else if !sanitize_secret_input(creds.sessionid).is_empty() {
+                let refreshed: Option<TvAuthSession> = try {
+                    .Some(resolve_auth_from_cookies(creds)?)
+                } catch {
+                    e => .None,
+                }
+                match refreshed {
+                    .Some(new_auth) => match try_connect_ws(new_auth.ws_url, build_ws_headers(new_auth)) {
+                        .Some(c2) => (.Some(c2), new_auth),
+                        .None => (.None, new_auth),
+                    },
+                    .None => (.None, auth),
+                }
+            } else {
+                let free_auth: TvAuthSession = TvAuthSession { auth_token: direct_token, username: auth.username.clone(), plan: auth.plan.clone(), is_pro: false, ws_url: TV_FREE_WS_URL.clone(), cookie_header: auth.cookie_header.clone() }
+                match try_connect_ws(TV_FREE_WS_URL, build_ws_headers(free_auth)) {
+                    .Some(c2) => (.Some(c2), free_auth),
+                    .None => (.None, free_auth),
+                }
+            }
+        }
+    }
+}
+
 pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sink<market_core.MarketEvent>, initial_creds: market_core.TvCredentials) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, http.Client } {
     let creds: market_core.TvCredentials = market_core.TvCredentials.clone_creds(initial_creds)
     let pending_trigger: bool = false
@@ -155,12 +196,9 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
                 continue
             }
         }
-        let headers: Vec<(str, str)> = build_ws_headers(auth)
-        let conn_opt: Option<http.WsConn> = try {
-            .Some(http.WsConn.connect(auth.ws_url, headers.view_of(), .None, http.WsDialConfig {})?)
-        } catch {
-            e => .None,
-        }
+        let conn_tuple: (Option<http.WsConn>, TvAuthSession) = connect_with_pro_fallback(move auth, creds)
+        auth = conn_tuple.1
+        let conn_opt: Option<http.WsConn> = conn_tuple.0
         let conn: http.WsConn = match conn_opt {
             .Some(c) => c,
             .None => {

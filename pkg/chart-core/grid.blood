@@ -1,6 +1,6 @@
 namespace chart_core
 
-@derive(Copy, Eq, Show) pub enum GridMode { Single, SplitV, SplitH, Quad }
+@derive(Copy, Eq, Show) pub enum GridMode { Single, SplitV, SplitH, Quad, Custom { cols: u64, rows: u64 } }
 
 pub fn GridMode.label(m: GridMode) -> str {
     match m {
@@ -8,6 +8,7 @@ pub fn GridMode.label(m: GridMode) -> str {
         .SplitV => "Split V",
         .SplitH => "Split H",
         .Quad => "Quad",
+        .Custom { cols, rows } => "${rows}x${cols}",
     }
 }
 
@@ -17,16 +18,58 @@ pub fn GridMode.next(m: GridMode) -> GridMode {
         .SplitV => GridMode.SplitH,
         .SplitH => GridMode.Quad,
         .Quad => GridMode.Single,
+        .Custom { .. } => GridMode.Single,
+    }
+}
+
+pub fn GridMode.cols(m: GridMode) -> u64 {
+    match m {
+        .Single => 1,
+        .SplitV => 2,
+        .SplitH => 1,
+        .Quad => 2,
+        .Custom { cols, .. } => if cols < 1 { 1 } else if cols > 6 { 6 } else { cols },
+    }
+}
+
+pub fn GridMode.rows(m: GridMode) -> u64 {
+    match m {
+        .Single => 1,
+        .SplitV => 1,
+        .SplitH => 2,
+        .Quad => 2,
+        .Custom { rows, .. } => if rows < 1 { 1 } else if rows > 6 { 6 } else { rows },
+    }
+}
+
+pub fn GridMode.from_dims(cols: u64, rows: u64) -> GridMode {
+    let c: u64 = if cols < 1 { 1 } else if cols > 6 { 6 } else { cols }
+    let r: u64 = if rows < 1 { 1 } else if rows > 6 { 6 } else { rows }
+    if c == 1 && r == 1 {
+        GridMode.Single
+    } else if c == 2 && r == 1 {
+        GridMode.SplitV
+    } else if c == 1 && r == 2 {
+        GridMode.SplitH
+    } else if c == 2 && r == 2 {
+        GridMode.Quad
+    } else {
+        GridMode.Custom { cols: c, rows: r }
+    }
+}
+
+pub fn GridMode.short_label(m: GridMode) -> str {
+    match m {
+        .Single => "1×1",
+        .SplitV => "1×2",
+        .SplitH => "2×1",
+        .Quad => "2×2",
+        .Custom { cols, rows } => "${rows}×${cols}",
     }
 }
 
 pub fn GridMode.pane_count(m: GridMode) -> u64 {
-    match m {
-        .Single => 1,
-        .SplitV => 2,
-        .SplitH => 2,
-        .Quad => 4,
-    }
+    GridMode.cols(m) * GridMode.rows(m)
 }
 
 @derive(Copy, Show) pub struct PaneRect { pub pane_id: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
@@ -70,6 +113,40 @@ pub fn layout_panes(mode: GridMode, total_w: f32, total_h: f32, gap: f32) -> Vec
             out.push(PaneRect { pane_id: 1, x: w + g, y: 0.0, w: total_w - (w + g), h: h })
             out.push(PaneRect { pane_id: 2, x: 0.0, y: h + g, w: w, h: total_h - (h + g) })
             out.push(PaneRect { pane_id: 3, x: w + g, y: h + g, w: total_w - (w + g), h: total_h - (h + g) })
+            out
+        }
+        .Custom { cols, rows } => {
+            let ncols: u64 = if cols < 1 { 1 } else if cols > 6 { 6 } else { cols }
+            let nrows: u64 = if rows < 1 { 1 } else if rows > 6 { 6 } else { rows }
+            let base_w: f32 = (total_w - g * (ncols - 1).to_f32()) / ncols.to_f32()
+            let base_h: f32 = (total_h - g * (nrows - 1).to_f32()) / nrows.to_f32()
+            if base_w <= 0.0 || base_h <= 0.0 {
+                return out
+            }
+            let last_w: f32 = total_w - (ncols - 1).to_f32() * (base_w + g)
+            let last_h: f32 = total_h - (nrows - 1).to_f32() * (base_h + g)
+            if last_w <= 0.0 || last_h <= 0.0 {
+                return out
+            }
+            let r: u64 = 0
+            while r < nrows {
+                let y: f32 = r.to_f32() * (base_h + g)
+                let h: f32 = if r + 1 == nrows { total_h - y } else { base_h }
+                if h <= 0.0 {
+                    return out
+                }
+                let c: u64 = 0
+                while c < ncols {
+                    let x: f32 = c.to_f32() * (base_w + g)
+                    let w: f32 = if c + 1 == ncols { total_w - x } else { base_w }
+                    if w <= 0.0 {
+                        return out
+                    }
+                    out.push(PaneRect { pane_id: r * ncols + c, x: x, y: y, w: w, h: h })
+                    c += 1
+                }
+                r += 1
+            }
             out
         }
     }

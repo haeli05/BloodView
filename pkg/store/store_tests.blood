@@ -169,6 +169,31 @@ test "credentials partial update deletes cleared field" {
     }
 }
 
+test "drawings new tools roundtrip" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let path = "/tmp/bloodview_wave8_new_tools.db"
+        let s = Store.open(path)?
+        defer cleanup(path)
+        defer s.close()
+        s.save_drawing(chart_core.Drawing { id: 1, symbol: "NEW", tool: chart_core.DrawingTool.Ray, t1_ms: 0, p1: 1.0, t2_ms: 1, p2: 2.0, color_rgba: 1, label: "ray" })?
+        s.save_drawing(chart_core.Drawing { id: 2, symbol: "NEW", tool: chart_core.DrawingTool.ExtendedLine, t1_ms: 0, p1: 1.0, t2_ms: 1, p2: 2.0, color_rgba: 1, label: "ext" })?
+        s.save_drawing(chart_core.Drawing { id: 3, symbol: "NEW", tool: chart_core.DrawingTool.VerticalLine, t1_ms: 0, p1: 1.0, t2_ms: 1, p2: 2.0, color_rgba: 1, label: "v" })?
+        s.save_drawing(chart_core.Drawing { id: 4, symbol: "NEW", tool: chart_core.DrawingTool.ParallelChannel, t1_ms: 0, p1: 1.0, t2_ms: 1, p2: 2.0, color_rgba: 1, label: "ch" })?
+        s.save_drawing(chart_core.Drawing { id: 5, symbol: "NEW", tool: chart_core.DrawingTool.Rectangle, t1_ms: 0, p1: 1.0, t2_ms: 1, p2: 2.0, color_rgba: 1, label: "rect" })?
+        s.save_drawing(chart_core.Drawing { id: 6, symbol: "NEW", tool: chart_core.DrawingTool.LongPosition, t1_ms: 0, p1: 1.0, t2_ms: 1, p2: 2.0, color_rgba: 1, label: "long" })?
+        s.save_drawing(chart_core.Drawing { id: 7, symbol: "NEW", tool: chart_core.DrawingTool.ShortPosition, t1_ms: 0, p1: 1.0, t2_ms: 1, p2: 2.0, color_rgba: 1, label: "short" })?
+        let loaded = s.load_drawings("NEW")?
+        assert loaded.len() == 7
+        assert loaded[0].tool == chart_core.DrawingTool.Ray
+        assert loaded[1].tool == chart_core.DrawingTool.ExtendedLine
+        assert loaded[2].tool == chart_core.DrawingTool.VerticalLine
+        assert loaded[3].tool == chart_core.DrawingTool.ParallelChannel
+        assert loaded[4].tool == chart_core.DrawingTool.Rectangle
+        assert loaded[5].tool == chart_core.DrawingTool.LongPosition
+        assert loaded[6].tool == chart_core.DrawingTool.ShortPosition
+    }
+}
+
 test "keychain_disabled default" {
     provide { std.sys.SystemEnv } {
         assert !keychain_disabled()
