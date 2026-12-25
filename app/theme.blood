@@ -1,37 +1,43 @@
 namespace bloodview
 
-// DegenView Dark palette + shared font helpers.
+// TradingView Desktop OLED-black palette + shared font helpers.
 // Color helpers are pure (no interning); hairline helpers intern styles
 // inside draw, and font helpers only build ui.Font values.
 
-pub fn color_tab_strip() -> ui.Color { ui.Color.srgb(4, 6, 7, 1.0) }
-pub fn color_chrome() -> ui.Color { ui.Color.srgb(10, 13, 15, 1.0) }
-pub fn color_chart_bg() -> ui.Color { ui.Color.srgb(12, 16, 18, 1.0) }
-pub fn color_floating() -> ui.Color { ui.Color.srgb(15, 19, 22, 1.0) }
-pub fn color_surface() -> ui.Color { ui.Color.srgb(20, 26, 28, 1.0) }
-pub fn color_surface_selected() -> ui.Color { ui.Color.srgb(34, 41, 44, 1.0) }
-pub fn color_field() -> ui.Color { ui.Color.srgb(14, 19, 21, 1.0) }
-pub fn color_border() -> ui.Color { ui.Color.srgb(44, 53, 57, 1.0) }
-pub fn color_scale_line() -> ui.Color { ui.Color.srgb(57, 68, 73, 1.0) }
-pub fn color_widget_hover() -> ui.Color { ui.Color.srgb(51, 61, 66, 1.0) }
-pub fn color_text_primary() -> ui.Color { ui.Color.srgb(235, 235, 240, 1.0) }
-pub fn color_text_secondary() -> ui.Color { ui.Color.srgb(152, 152, 157, 1.0) }
-pub fn color_text_tertiary() -> ui.Color { ui.Color.srgb(98, 98, 102, 1.0) }
-pub fn color_tab_idle() -> ui.Color { ui.Color.srgb(125, 129, 134, 1.0) }
+pub fn color_tab_strip() -> ui.Color { ui.Color.srgb(19, 21, 26, 1.0) }
+pub fn color_chrome() -> ui.Color { ui.Color.srgb(0, 0, 0, 1.0) }
+pub fn color_chart_bg() -> ui.Color { ui.Color.srgb(0, 0, 0, 1.0) }
+pub fn color_floating() -> ui.Color { ui.Color.srgb(24, 27, 34, 1.0) }
+pub fn color_surface() -> ui.Color { ui.Color.srgb(26, 29, 36, 1.0) }
+pub fn color_surface_selected() -> ui.Color { ui.Color.srgb(42, 46, 57, 1.0) }
+pub fn color_field() -> ui.Color { ui.Color.srgb(16, 18, 23, 1.0) }
+pub fn color_border() -> ui.Color { ui.Color.srgb(42, 46, 57, 1.0) }
+pub fn color_scale_line() -> ui.Color { ui.Color.srgb(42, 46, 57, 1.0) }
+pub fn color_tab_active() -> ui.Color { ui.Color.srgb(30, 34, 45, 1.0) }
+pub fn color_pane_active_border() -> ui.Color { ui.Color.srgb(149, 152, 161, 1.0) }
+pub fn color_crosshair_pill() -> ui.Color { ui.Color.srgb(54, 58, 69, 1.0) }
+pub fn color_widget_hover() -> ui.Color { ui.Color.srgb(42, 46, 57, 1.0) }
+pub fn color_text_primary() -> ui.Color { ui.Color.srgb(209, 212, 220, 1.0) }
+pub fn color_text_secondary() -> ui.Color { ui.Color.srgb(120, 123, 134, 1.0) }
+pub fn color_text_tertiary() -> ui.Color { ui.Color.srgb(88, 92, 102, 1.0) }
+pub fn color_tab_idle() -> ui.Color { ui.Color.srgb(178, 181, 190, 1.0) }
 pub fn color_blood() -> ui.Color { ui.Color.srgb(200, 16, 24, 1.0) }
 pub fn color_blood_hover() -> ui.Color { ui.Color.srgb(224, 30, 38, 1.0) }
-pub fn color_up() -> ui.Color { ui.Color.srgb(23, 201, 114, 1.0) }
-pub fn color_down() -> ui.Color { ui.Color.srgb(245, 72, 76, 1.0) }
+pub fn color_up() -> ui.Color { ui.Color.srgb(38, 166, 154, 1.0) }
+pub fn color_down() -> ui.Color { ui.Color.srgb(242, 54, 69, 1.0) }
+pub fn color_buy_blue() -> ui.Color { ui.Color.srgb(41, 98, 255, 1.0) }
 pub fn color_scrim() -> ui.Color { ui.Color.srgb(0, 0, 0, 0.62) }
 
-pub fn font_body() -> ui.Font { ui.Font.sized(13.0, ui.FACE_REGULAR) }
-pub fn font_small() -> ui.Font { ui.Font.sized(12.0, ui.FACE_REGULAR) }
-pub fn font_caption() -> ui.Font { ui.Font.sized(11.0, ui.FACE_REGULAR) }
-pub fn font_bold() -> ui.Font { ui.Font.sized(13.0, ui.FACE_BOLD) }
-pub fn font_mono() -> ui.Font { ui.Font.sized(13.0, ui.FACE_MONO) }
-pub fn font_tabular() -> ui.Font { ui.Font.sized(13.0, ui.FACE_TABULAR_MONO) }
-pub fn font_title() -> ui.Font { ui.Font.sized(28.0, ui.FACE_BOLD) }
-pub fn font_large() -> ui.Font { ui.Font.sized(17.0, ui.FACE_SEMIBOLD) }
+pub fn font_body() -> ui.Font { ui.Font.sized(13.0, 16u8) }
+pub fn font_medium() -> ui.Font { ui.Font.sized(13.0, 17u8) }
+pub fn font_bold() -> ui.Font { ui.Font.sized(13.0, 18u8) }
+pub fn font_small() -> ui.Font { ui.Font.sized(12.0, 16u8) }
+pub fn font_small_bold() -> ui.Font { ui.Font.sized(12.0, 18u8) }
+pub fn font_caption() -> ui.Font { ui.Font.sized(11.0, 16u8) }
+pub fn font_mono() -> ui.Font { ui.Font.sized(12.0, 20u8) }
+pub fn font_tabular() -> ui.Font { ui.Font.sized(12.0, 21u8) }
+pub fn font_title() -> ui.Font { ui.Font.sized(28.0, 19u8) }
+pub fn font_large() -> ui.Font { ui.Font.sized(17.0, 19u8) }
 
 // Hairlines: 1pt seams using the border color. The caller supplies a unique
 // key so multiple hairlines in the same parent scope do not collide.

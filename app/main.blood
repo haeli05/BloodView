@@ -42,13 +42,15 @@ pub fn draw_app(s: AppState, mut v: ui.View<AppMsg>) {
                         draw_new_tab(s, mut v)
                     } else {
                         let vp = v.vp()
-                        let chrome_h: f32 = 40.0 + 44.0 + 1.0 + 1.0 + if !s.status_banner.is_empty() { 28.0 } else { 0.0 }
-                        let chrome_w: f32 = 44.0 + 1.0 + if s.sidebar_open { 280.0 + 1.0 } else { 0.0 }
+                        let chrome_h: f32 = 38.0 + 38.0 + 1.0 + 1.0 + 29.0 + if !s.status_banner.is_empty() { 28.0 } else { 0.0 }
+                        let chrome_w: f32 = 44.0 + 1.0 + 40.0 + 1.0 + if s.sidebar_open { 264.0 + 1.0 } else { 0.0 }
                         let raw_w = vp.w - chrome_w
                         let raw_h = vp.h - chrome_h - if s.pine_open { 210.0 } else { 0.0 }
                         let area_w = if raw_w < 200.0 { 200.0 } else { raw_w }
                         let area_h = if raw_h < 200.0 { 200.0 } else { raw_h }
                         draw_chart_grid(s, mut v, area_w, area_h)
+                        draw_h_hairline(mut v, "range-hl")
+                        draw_bottom_range_bar(s, mut v)
                     }
                     draw_pine_drawer(s, mut v)
                 }
@@ -56,8 +58,11 @@ pub fn draw_app(s: AppState, mut v: ui.View<AppMsg>) {
                     draw_v_hairline_fill(mut v, "ws-hl-2")
                     draw_right_sidebar(s, mut v)
                 }
+                draw_v_hairline_fill(mut v, "ws-hl-3")
+                draw_right_dock(s, mut v)
             }
         }
+        draw_grid_menu(s, mut v)
         draw_modal_overlay(s, mut v)
     }
 }
@@ -197,6 +202,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Net,
         scope {
             let hub_task: std.tasks.Task<(), std.tasks.NoError> = fork { run_hub_task(cmd_ch, evt_sink, hub_creds) }
             let r = ui.app.Runner.open<ui.app.Main, AppMsg>()
+            r.font(16u8, "GoldmanSans-Regular", 0u8)
+            r.font(17u8, "GoldmanSans-Medium", 1u8)
+            r.font(18u8, "GoldmanSans-Bold", 3u8)
+            r.font(19u8, "GoldmanSansCondensed-Bold", 3u8)
+            r.font(20u8, "JetBrainsMono-Regular", 0u8)
+            r.font(21u8, "JetBrainsMono-Medium", 1u8)
             defer r.close()
             let gs = GuiState { state: init_state, pump_pending: false }
             if !market_core.TvCredentials.is_empty(gs.state.tv_creds) {

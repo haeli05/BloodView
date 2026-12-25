@@ -144,3 +144,98 @@ test "app dispatches Cmd+T via Scene.input_with" {
     assert s.tabs.len() == 3
     assert s.is_empty_page == true
 }
+
+test "TV session paste sanitizes quotes and DevTools rows with UTF-8 checkmarks" {
+    let s = AppState.initial()
+    s.modal = .TradingViewSettings
+    AppState.update_pure(mut s, .TvSessionIdChanged("sessionid\tsess_abc123\t.tradingview.com\t/\t✓\t✓\tLax"))
+    assert s.tv_session_input == "sess_abc123"
+    AppState.update_pure(mut s, .TvSessionSignChanged("sessionid_sign v3:XYZ123= .tradingview.com / ✓ ✓ Lax"))
+    assert s.tv_sign_input == "v3:XYZ123="
+    AppState.update_pure(mut s, .TvSessionIdChanged("\"quoted_sess\""))
+    assert s.tv_session_input == "quoted_sess"
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "Y-axis drag and wheel zoom seed from auto_scale and double-click resets" {
+    let s = AppState.initial()
+    s.panes[0].raw_bars = make_bars(40)
+    assert s.panes[0].vp.auto_scale == true
+    AppState.update_pure(mut s, .PriceAxisDragStart { pane_id: 0 })
+    AppState.update_pure(mut s, .PriceAxisDragMove { pane_id: 0, dy: 60.0, plot_w: 800.0 })
+    assert s.panes[0].vp.auto_scale == false
+    let span1: f64 = s.panes[0].vp.price_max - s.panes[0].vp.price_min
+    assert span1 > 0.0
+    AppState.update_pure(mut s, .PriceAxisWheel { pane_id: 0, dy: 10.0, plot_w: 800.0 })
+    let span2: f64 = s.panes[0].vp.price_max - s.panes[0].vp.price_min
+    assert span2 > span1
+    AppState.update_pure(mut s, .ResetAutoScale { pane_id: 0 })
+    assert s.panes[0].vp.auto_scale == true
+}
+
+test "6x6 grid expands to 36 panes and renders with grid menu open" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .SetGridMode(chart_core.GridMode.from_dims(6, 6)))
+    assert s.panes.len() == 36
+    assert s.grid_menu_open == false
+    AppState.update_pure(mut s, .ToggleGridMenu)
+    assert s.grid_menu_open == true
+    let w = ui.Scene.open<AppMsg>(64, 1920.0, 1200.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "all 7 Sync in Layout toggles flip and propagate" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .SetGridMode(chart_core.GridMode.SplitV))
+    AppState.update_pure(mut s, .ToggleGridMenu)
+    AppState.update_pure(mut s, .ToggleSyncSymbol)
+    assert s.sync_symbol == true
+    assert s.grid_menu_open == true
+    AppState.update_pure(mut s, .SelectSymbol { symbol: "BINANCE:SOLUSDT", source: market_core.DataSource.Binance })
+    assert s.panes[0].symbol == "BINANCE:SOLUSDT"
+    assert s.panes[1].symbol == "BINANCE:SOLUSDT"
+    AppState.update_pure(mut s, .SetTimeframe(market_core.Timeframe.H4))
+    assert s.panes[0].tf == market_core.Timeframe.H4
+    assert s.panes[1].tf == market_core.Timeframe.H4
+    AppState.update_pure(mut s, .ToggleSyncTimeframe)
+    assert s.sync_timeframe == false
+    AppState.update_pure(mut s, .ToggleSyncCrosshair)
+    assert s.sync_crosshair == false
+    AppState.update_pure(mut s, .ToggleSyncTime)
+    assert s.sync_time == true
+    AppState.update_pure(mut s, .ToggleSyncDateRange)
+    assert s.sync_date_range == true
+    AppState.update_pure(mut s, .ToggleSyncDrawings)
+    assert s.sync_drawings == true
+    AppState.update_pure(mut s, .ToggleSyncIndicators)
+    assert s.sync_indicators == true
+    AppState.update_pure(mut s, .ToggleIndicator(0))
+    assert s.panes[0].indicators[0].enabled == true
+    assert s.panes[1].indicators[0].enabled == true
+}
+
+test "PaperQuickOrder, ApplyQuickRange and ToggleSidebarTab update state" {
+    let s = AppState.initial()
+    s.panes[0].raw_bars = make_bars(10)
+    AppState.update_pure(mut s, .PaperQuickOrder { pane_id: 0, side: alert_core.PaperSide.Buy })
+    assert s.paper_status == "Quick Buy placed"
+    AppState.update_pure(mut s, .ApplyQuickRange(7))
+    assert s.panes[0].tf == market_core.Timeframe.D1
+    AppState.update_pure(mut s, .ToggleSidebarTab(SidebarTab.Watchlist))
+    assert s.sidebar_open == false
+    AppState.update_pure(mut s, .ToggleSidebarTab(SidebarTab.Alerts))
+    assert s.sidebar_open == true
+    assert s.sidebar_tab == SidebarTab.Alerts
+    let ind_len: u64 = s.panes[0].indicators.len()
+    AppState.update_pure(mut s, .ToggleIndicator(0))
+    assert s.panes[0].indicators[0].enabled == true
+    AppState.update_pure(mut s, .RemovePaneIndicator { pane_id: 0, idx: 0 })
+    assert s.panes[0].indicators.len() == ind_len
+    assert s.panes[0].indicators[0].enabled == false
+    assert s.indicators[0].enabled == false
+}

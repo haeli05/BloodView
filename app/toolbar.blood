@@ -1,27 +1,28 @@
 namespace bloodview
 
-// 44pt flat toolbar, placed below the 40pt tab strip.
+// 38pt flat toolbar on pure black (#000000), below the tab strip.
 
 pub fn draw_toolbar(s: AppState, mut v: ui.View<AppMsg>) {
     let ai_opt: Option<u64> = match pane_index(s, s.active_pane) {
         .Some(i) => .Some(i),
         .None => if s.panes.len() == 0 { .None } else { .Some(0) },
     }
-    let (active_symbol, active_source, is_log) = match ai_opt {
-        .Some(idx) => (s.panes[idx].symbol.clone(), s.panes[idx].source, s.panes[idx].vp.log_scale),
-        .None => ("", market_core.DataSource.TradingView, false),
+    let active_symbol: str = match ai_opt {
+        .Some(idx) => s.panes[idx].symbol.clone(),
+        .None => "",
     }
-    let tv_btn_msg: AppMsg = if has_tv_login(s) {
-        AppMsg.SetDataSource(market_core.DataSource.TradingView)
-    } else {
-        AppMsg.OpenModal(ActiveModal.TradingViewSettings)
+    let active_source = match ai_opt {
+        .Some(idx) => s.panes[idx].source,
+        .None => market_core.DataSource.TradingView,
     }
-    let tv_hint: bool = !has_tv_login(s)
-    let _ = tv_hint
+    let kind_label: str = match ai_opt {
+        .Some(idx) => s.panes[idx].kind.label(),
+        .None => "Candles",
+    }
     let bar_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_chrome()) })
     v.row("toolbar", ui.Box {
         style: bar_id,
-        h: .Fixed { pt: 44.0 },
+        h: .Fixed { pt: 38.0 },
         w: .Fill,
         gap: 4.0,
         pad: ui.Insets.xy(10.0, 0.0),
@@ -34,7 +35,10 @@ pub fn draw_toolbar(s: AppState, mut v: ui.View<AppMsg>) {
             pressed_bg: .Some(color_surface_selected()),
             color: .Some(color_text_primary()),
             radius: 6.0,
-            font: font_body(),
+            font: font_bold(),
+            text_trim: ui.TextTrim.Cap,
+            text_align: .Some(ui.TextAlign.Center),
+            clip_children: true,
             pad: ui.Insets.xy(8.0, 0.0),
         })
         let idle_btn: ui.StyleId = v.style(ui.Style {
@@ -42,9 +46,30 @@ pub fn draw_toolbar(s: AppState, mut v: ui.View<AppMsg>) {
             hover_bg: .Some(color_surface()),
             pressed_bg: .Some(color_surface()),
             radius: 6.0,
-            font: font_body(),
+            font: font_medium(),
+            text_trim: ui.TextTrim.Cap,
+            text_align: .Some(ui.TextAlign.Center),
+            clip_children: true,
             pad: ui.Insets.xy(8.0, 0.0),
         })
+        let btn_row_id: ui.StyleId = v.style(ui.Style {
+            color: .Some(color_text_secondary()),
+            hover_bg: .Some(color_surface()),
+            pressed_bg: .Some(color_surface()),
+            radius: 6.0,
+            clip_children: true,
+        })
+        let btn_row_active_id: ui.StyleId = v.style(ui.Style {
+            bg: .Some(color_surface_selected()),
+            hover_bg: .Some(color_surface_selected()),
+            pressed_bg: .Some(color_surface_selected()),
+            color: .Some(color_text_primary()),
+            radius: 6.0,
+            clip_children: true,
+        })
+        let txt_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_bold(), text_trim: ui.TextTrim.Cap, text_align: .Some(ui.TextAlign.Center) })
+        let txt_idle_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_medium(), text_trim: ui.TextTrim.Cap, text_align: .Some(ui.TextAlign.Center) })
+        let hl_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_border()) })
         let brand_st: ui.StyleId = v.style(ui.Style {
             bg: .Some(color_blood()),
             hover_bg: .Some(color_blood_hover()),
@@ -52,52 +77,82 @@ pub fn draw_toolbar(s: AppState, mut v: ui.View<AppMsg>) {
             color: .Some(color_text_primary()),
             radius: 6.0,
             font: font_bold(),
+            text_trim: ui.TextTrim.Cap,
+            text_align: .Some(ui.TextAlign.Center),
+            clip_children: true,
             pad: ui.Insets.xy(0.0, 0.0),
         })
-        let hl_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_border()) })
         v.button_box("brand", "BV", .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, brand_st, AppMsg.Noop)
-        v.rect("tb-hl-1", ui.Box { style: hl_id, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 } })
-        v.button_styled("symbol-btn", "${short_symbol(active_symbol)} · ${active_source.label()}", idle_btn, AppMsg.OpenModal(ActiveModal.SymbolPicker))
-        v.rect("tb-hl-2", ui.Box { style: hl_id, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 } })
-        v.button_styled("tf-1m", "1m", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M1))
-        v.button_styled("tf-5m", "5m", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M5, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M5))
-        v.button_styled("tf-15m", "15m", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M15, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M15))
-        v.button_styled("tf-1h", "1H", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.H1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.H1))
-        v.button_styled("tf-4h", "4H", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.H4, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.H4))
-        v.button_styled("tf-1d", "1D", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.D1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.D1))
-        v.button_styled("tf-1w", "1W", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.W1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.W1))
-        v.rect("tb-hl-3", ui.Box { style: hl_id, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 } })
-        let kind_label: str = match ai_opt {
-            .Some(idx) => s.panes[idx].kind.label(),
-            .None => "Candles",
-        }
-        v.button_styled("kind-btn", kind_label.clone(), idle_btn, AppMsg.CycleChartKind)
-        v.button_styled("indicators-btn", "Indicators", idle_btn, AppMsg.OpenModal(ActiveModal.Indicators))
-        v.button_styled("log-btn", "Log", if is_log { active_btn } else { idle_btn }, AppMsg.ToggleLogScale)
-        v.spacer("tb-spacer", .Fill, .Fixed { pt: 1.0 })
-        // Segmented data-source control.
-        let ds_track_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), border: .Some(color_border()), border_w: 1.0, radius: 7.0 })
-        v.row("ds-segment", ui.Box {
-            style: ds_track_st,
-            gap: 2.0,
-            pad: ui.Insets.all(2.0),
-        }) {
+        // Symbol picker: magnifyingglass + bold short symbol.
+        v.row("symbol-btn", ui.Box { style: btn_row_id, h: .Fixed { pt: 28.0 }, w: .Hug, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), align: ui.Align.Center }) {
             mut v =>
-            let seg_active: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 5.0, font: font_body(), pad: ui.Insets.xy(8.0, 0.0) })
-            let seg_idle: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 5.0, font: font_body(), pad: ui.Insets.xy(8.0, 0.0) })
-            v.button_styled("ds-binance", "Binance", if active_source == market_core.DataSource.Binance { seg_active } else { seg_idle }, AppMsg.SetDataSource(market_core.DataSource.Binance))
-            v.button_styled("ds-yahoo", "Yahoo", if active_source == market_core.DataSource.Yahoo { seg_active } else { seg_idle }, AppMsg.SetDataSource(market_core.DataSource.Yahoo))
-            v.button_styled("ds-tv", "TV", if active_source == market_core.DataSource.TradingView { seg_active } else { seg_idle }, tv_btn_msg.clone())
+            v.system_symbol("symbol-icon", "magnifyingglass", 18.0, 14.0, 1u8, ui.IconTint.StyleInk)
+            v.text("symbol-label", short_symbol(active_symbol.clone()), txt_st)
         }
-        let grid_label: str = match s.grid_mode {
-            .Single => "1x1",
-            .SplitV => "1x2",
-            .SplitH => "2x1",
-            .Quad => "2x2",
-            .Custom { cols, rows } => "${rows}x${cols}",
+        v.on_input { move ev => match ev.kind { .Down { .. } => .Send(AppMsg.OpenModal(ActiveModal.SymbolPicker)), _ => .Pass } }
+        v.rect("tb-hl-1", ui.Box { style: hl_id, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 } })
+        v.button_box("tf-1m", "1m", .Hug, .Fixed { pt: 28.0 }, if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M1))
+        v.button_box("tf-5m", "5m", .Hug, .Fixed { pt: 28.0 }, if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M5, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M5))
+        v.button_box("tf-15m", "15m", .Hug, .Fixed { pt: 28.0 }, if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M15, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M15))
+        v.button_box("tf-30m", "30m", .Hug, .Fixed { pt: 28.0 }, if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M30, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M30))
+        v.button_box("tf-1h", "1h", .Hug, .Fixed { pt: 28.0 }, if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.H1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.H1))
+        v.button_box("tf-4h", "4h", .Hug, .Fixed { pt: 28.0 }, if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.H4, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.H4))
+        v.button_box("tf-1d", "1D", .Hug, .Fixed { pt: 28.0 }, if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.D1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.D1))
+        v.button_box("tf-1w", "1W", .Hug, .Fixed { pt: 28.0 }, if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.W1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.W1))
+        v.rect("tb-hl-2", ui.Box { style: hl_id, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 } })
+        // Chart kind.
+        v.row("kind-btn", ui.Box { style: btn_row_id, h: .Fixed { pt: 28.0 }, w: .Hug, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), align: ui.Align.Center }) {
+            mut v =>
+            v.system_symbol("kind-icon", "chart.bar.xaxis", 18.0, 14.0, 1u8, ui.IconTint.StyleInk)
+            v.text("kind-label", kind_label.clone(), txt_idle_st)
         }
-        v.button_styled("grid-btn", grid_label.clone(), idle_btn, AppMsg.CycleGridMode)
-        v.button_styled("pine-btn", "Pine", if s.pine_open { active_btn } else { idle_btn }, AppMsg.TogglePineDrawer)
-        v.button_styled("sidebar-btn", "Watchlist", if s.sidebar_open { active_btn } else { idle_btn }, AppMsg.ToggleSidebar)
+        v.on_input { move ev => match ev.kind { .Down { .. } => .Send(AppMsg.CycleChartKind), _ => .Pass } }
+        // Indicators.
+        v.row("indicators-btn", ui.Box { style: btn_row_id, h: .Fixed { pt: 28.0 }, w: .Hug, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), align: ui.Align.Center }) {
+            mut v =>
+            v.system_symbol("indicators-icon", "waveform.path.ecg", 18.0, 14.0, 1u8, ui.IconTint.StyleInk)
+            v.text("indicators-label", "Indicators", txt_idle_st)
+        }
+        v.on_input { move ev => match ev.kind { .Down { .. } => .Send(AppMsg.OpenModal(ActiveModal.Indicators)), _ => .Pass } }
+        // Alert.
+        v.row("alert-btn", ui.Box { style: btn_row_id, h: .Fixed { pt: 28.0 }, w: .Hug, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), align: ui.Align.Center }) {
+            mut v =>
+            v.system_symbol("alert-icon", "bell", 18.0, 14.0, 1u8, ui.IconTint.StyleInk)
+            v.text("alert-label", "Alert", txt_idle_st)
+        }
+        v.on_input { move ev => match ev.kind { .Down { .. } => .Send(AppMsg.OpenSidebarTab(SidebarTab.Alerts)), _ => .Pass } }
+        // Pine.
+        v.row("pine-btn", ui.Box { style: if s.pine_open { btn_row_active_id } else { btn_row_id }, h: .Fixed { pt: 28.0 }, w: .Hug, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), align: ui.Align.Center }) {
+            mut v =>
+            v.system_symbol("pine-icon", "chevron.left.forwardslash.chevron.right", 18.0, 14.0, 1u8, ui.IconTint.StyleInk)
+            v.text("pine-label", "Pine", txt_idle_st)
+        }
+        v.on_input { move ev => match ev.kind { .Down { .. } => .Send(AppMsg.TogglePineDrawer), _ => .Pass } }
+        v.spacer("tb-spacer", .Fill, .Fixed { pt: 1.0 })
+        // Segmented data-source pill.
+        let ds_track_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), border: .Some(color_border()), border_w: 1.0, radius: 7.0, clip_children: true })
+        v.row("ds-segment", ui.Box { style: ds_track_st, gap: 2.0, pad: ui.Insets.all(2.0) }) {
+            mut v =>
+            let seg_active: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 5.0, font: font_bold(), text_trim: ui.TextTrim.Cap, text_align: .Some(ui.TextAlign.Center), clip_children: true, pad: ui.Insets.xy(8.0, 0.0) })
+            let seg_idle: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 5.0, font: font_medium(), text_trim: ui.TextTrim.Cap, text_align: .Some(ui.TextAlign.Center), clip_children: true, pad: ui.Insets.xy(8.0, 0.0) })
+            v.button_box("ds-binance", "Binance", .Hug, .Fixed { pt: 24.0 }, if active_source == market_core.DataSource.Binance { seg_active } else { seg_idle }, AppMsg.SetDataSource(market_core.DataSource.Binance))
+            v.button_box("ds-yahoo", "Yahoo", .Hug, .Fixed { pt: 24.0 }, if active_source == market_core.DataSource.Yahoo { seg_active } else { seg_idle }, AppMsg.SetDataSource(market_core.DataSource.Yahoo))
+            v.button_box("ds-tv", "TV", .Hug, .Fixed { pt: 24.0 }, if active_source == market_core.DataSource.TradingView { seg_active } else { seg_idle }, AppMsg.SetDataSource(market_core.DataSource.TradingView))
+        }
+        // Grid layout dropdown.
+        v.row("grid-btn", ui.Box { style: btn_row_id, h: .Fixed { pt: 28.0 }, w: .Hug, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), align: ui.Align.Center }) {
+            mut v =>
+            v.system_symbol("grid-icon", "square.grid.2x2", 18.0, 14.0, 1u8, ui.IconTint.StyleInk)
+            v.text("grid-label", "${chart_core.GridMode.short_label(s.grid_mode)} ▾", txt_idle_st)
+        }
+        v.on_input { move ev => match ev.kind { .Down { .. } => .Send(AppMsg.ToggleGridMenu), _ => .Pass } }
+        // TV sign-in.
+        v.row("tv-btn", ui.Box { style: btn_row_id, h: .Fixed { pt: 28.0 }, w: .Fixed { pt: 32.0 }, gap: 0.0, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
+            mut v =>
+            v.spacer("tv-sp-l", .Fill, .Fixed { pt: 1.0 })
+            v.system_symbol("tv-icon", "person.crop.circle", 18.0, 14.0, 1u8, ui.IconTint.StyleInk)
+            v.spacer("tv-sp-r", .Fill, .Fixed { pt: 1.0 })
+        }
+        v.on_input { move ev => match ev.kind { .Down { .. } => .Send(AppMsg.OpenModal(ActiveModal.TradingViewSettings)), _ => .Pass } }
     }
 }

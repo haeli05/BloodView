@@ -9,7 +9,7 @@ fn key_with_id(prefix: str, id: u64) -> str {
     out
 }
 
-fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plot_h: f32, is_multi: bool, is_active: bool) {
+fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plot_h: f32, is_multi: bool, is_active: bool, price_w: f32, time_h: f32, compact: bool) {
     let idx: Option<u64> = {
         let i: u64 = 0
         let found: Option<u64> = .None
@@ -33,10 +33,13 @@ fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plo
     if pane.vp.auto_scale {
         chart_core.Viewport.fit_y(mut vp_eff, display_bars, plot_w)
     }
-    let mesh = build_pane_mesh(pane, display_bars, s.indicators, pine_out, plot_w, plot_h)
+    let mesh = build_pane_mesh(pane, display_bars, pane.indicators, pine_out, plot_w, plot_h, s.sync_crosshair, s.sync_hover_time_ms, s.drawings_hidden)
 
-    // OHLCV legend: hovered bar if possible, otherwise the latest bar.
-    // Empty panes show a loading message.
+    // Top-left header, OHLCV readout, quick Buy/Sell pills, and indicator chips.
+    let bar_bull: bool = true
+    let last_price_str: str = ""
+    let last_open_val: f64 = 0.0
+    let last_close_val: f64 = 0.0
     let legend: str = if display_bars.len() == 0 {
         "Loading ${pane.symbol}..."
     } else {
@@ -51,24 +54,30 @@ fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plo
             }
         }
         let b = display_bars[chosen]
-        let out: str = pane.symbol.clone()
-        out.push("  O:")
+        let lb = display_bars[display_bars.len() - 1]
+        last_open_val = lb.open
+        last_close_val = lb.close
+        last_price_str = market_core.format_price(lb.close, 2)
+        bar_bull = b.close >= b.open
+        let out: str = "O "
         out.push(market_core.format_price(b.open, 2))
-        out.push(" H:")
+        out.push("  H ")
         out.push(market_core.format_price(b.high, 2))
-        out.push(" L:")
+        out.push("  L ")
         out.push(market_core.format_price(b.low, 2))
-        out.push(" C:")
+        out.push("  C ")
         out.push(market_core.format_price(b.close, 2))
-        out.push(" Vol:")
-        out.push(market_core.format_price(b.volume, 0))
+        if !compact {
+            out.push("  Vol ")
+            out.push(market_core.format_price(b.volume, 0))
+        }
         out
     }
 
     let pane_st: ui.StyleId = if !is_multi {
         ui.StyleId.none()
     } else if is_active {
-        v.style(ui.Style { border: .Some(color_blood()), border_w: 1.0 })
+        v.style(ui.Style { border: .Some(color_pane_active_border()), border_w: 1.5 })
     } else {
         v.style(ui.Style { border: .Some(color_border()), border_w: 1.0 })
     }
@@ -84,13 +93,70 @@ fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plo
                     mut v =>
                     v.tris(mesh.tris)
                 }
-                let legend_st: ui.StyleId = v.style(ui.Style {
-                    bg: .Some(ui.Color.srgb(12, 16, 18, 0.85)),
-                    color: .Some(color_text_secondary()),
-                    font: font_mono(),
-                    pad: ui.Insets.xy(8.0, 4.0),
-                })
-                v.text("legend", legend, legend_st)
+                v.col("pane-overlay", ui.Box { w: .Fixed { pt: plot_w }, h: .Hug, gap: 4.0, pad: ui.Insets.xy(8.0, 6.0) }) {
+                    mut v =>
+                    v.row("pane-head-row", ui.Box { w: .Hug, gap: 6.0, align: ui.Align.Center }) {
+                        mut v =>
+                        let title_st: ui.StyleId = v.style(ui.Style { bg: .Some(ui.Color.srgb(0, 0, 0, 0.72)), color: .Some(color_text_primary()), font: if compact { font_caption() } else { font_bold() }, text_trim: ui.TextTrim.Cap })
+                        v.text("pane-title", "${short_symbol(pane.symbol)} · ${pane.tf.label()} · ${pane.source.label()}", title_st)
+                        let dot_st: ui.StyleId = v.style(ui.Style { color: .Some(color_up()), font: font_caption(), text_trim: ui.TextTrim.Cap })
+                        v.text("pane-live-dot", "●", dot_st)
+                    }
+                    let legend_st: ui.StyleId = v.style(ui.Style {
+                        bg: .Some(ui.Color.srgb(0, 0, 0, 0.72)),
+                        color: .Some(if display_bars.len() == 0 { color_text_secondary() } else if bar_bull { color_up() } else { color_down() }),
+                        font: if compact { font_caption() } else { font_mono() },
+                        text_trim: ui.TextTrim.Cap,
+                        pad: ui.Insets.xy(4.0, 1.0),
+                    })
+                    v.text("legend", legend, legend_st)
+                    if !compact && display_bars.len() > 0 {
+                        v.row("quick-order-row", ui.Box { w: .Hug, gap: 6.0, align: ui.Align.Center }) {
+                            mut v =>
+                            let sell_st: ui.StyleId = v.style(ui.Style {
+                                bg: .Some(ui.Color.srgb(242, 54, 69, 0.14)),
+                                hover_bg: .Some(ui.Color.srgb(242, 54, 69, 0.28)),
+                                border: .Some(color_down()),
+                                border_w: 1.0,
+                                radius: 4.0,
+                                color: .Some(color_down()),
+                                font: font_small_bold(),
+                                text_align: .Some(ui.TextAlign.Center),
+                                text_trim: ui.TextTrim.Cap,
+                                pad: ui.Insets.xy(8.0, 0.0),
+                            })
+                            let qty_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_caption(), text_trim: ui.TextTrim.Cap })
+                            let buy_st: ui.StyleId = v.style(ui.Style {
+                                bg: .Some(ui.Color.srgb(41, 98, 255, 0.14)),
+                                hover_bg: .Some(ui.Color.srgb(41, 98, 255, 0.28)),
+                                border: .Some(color_buy_blue()),
+                                border_w: 1.0,
+                                radius: 4.0,
+                                color: .Some(color_buy_blue()),
+                                font: font_small_bold(),
+                                text_align: .Some(ui.TextAlign.Center),
+                                text_trim: ui.TextTrim.Cap,
+                                pad: ui.Insets.xy(8.0, 0.0),
+                            })
+                            v.button_box("quick-sell", "${last_price_str}  SELL", .Hug, .Fixed { pt: 24.0 }, sell_st, AppMsg.PaperQuickOrder { pane_id: pane_id, side: alert_core.PaperSide.Sell })
+                            v.text("quick-qty", "0.01", qty_st)
+                            v.button_box("quick-buy", "${last_price_str}  BUY", .Hug, .Fixed { pt: 24.0 }, buy_st, AppMsg.PaperQuickOrder { pane_id: pane_id, side: alert_core.PaperSide.Buy })
+                        }
+                    }
+                    if !compact {
+                        v.row("ind-chips", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Start }) {
+                            mut v =>
+                            let chip_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 4.0, font: font_caption(), pad: ui.Insets.xy(6.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                            let ci: u64 = 0
+                            while ci < pane.indicators.len() {
+                                if pane.indicators[ci].enabled {
+                                    v.button_box(key_with_id("ind-chip-", ci), "${pane.indicators[ci].name.clone()} ×", .Hug, .Fixed { pt: 20.0 }, chip_st, AppMsg.RemovePaneIndicator { pane_id: pane_id, idx: ci })
+                                }
+                                ci += 1
+                            }
+                        }
+                    }
+                }
             }
             v.on_input { move ev => match ev.kind {
                 .Down { clicks, .. } => .Send(AppMsg.ChartClick { pane_id: pane_id, x: ev.x, y: ev.y, plot_w: plot_w, plot_h: plot_h, clicks: clicks }),
@@ -116,43 +182,66 @@ fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plo
             let scale_line_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_scale_line()) })
             v.rect("price-axis-sep", ui.Box { style: scale_line_st, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: plot_h } })
             let axis_bg_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_chart_bg()) })
-            v.stack("price-axis", ui.Box { style: axis_bg_st, w: .Fixed { pt: 72.0 }, h: .Fixed { pt: plot_h } }) {
+            v.stack("price-axis", ui.Box { style: axis_bg_st, w: .Fixed { pt: price_w }, h: .Fixed { pt: plot_h } }) {
                 mut v =>
-                let axis_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_tabular(), pad: ui.Insets { left: 6.0, top: 0.0, right: 4.0, bottom: 0.0, specified: true } })
-                let live_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), font: font_tabular(), pad: ui.Insets.xy(6.0, 2.0) })
+                let axis_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_tabular(), text_align: .Some(ui.TextAlign.Right), text_trim: ui.TextTrim.Cap, pad: ui.Insets { left: 4.0, top: 0.0, right: 6.0, bottom: 0.0, specified: true } })
+                let live_bg: ui.Color = if last_close_val >= last_open_val { color_up() } else { color_down() }
+                let live_st: ui.StyleId = v.style(ui.Style { bg: .Some(live_bg), color: .Some(color_text_primary()), font: font_tabular(), text_trim: ui.TextTrim.Cap, radius: 2.0, pad: ui.Insets.xy(5.0, 2.0) })
+                let xhair_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_crosshair_pill()), color: .Some(color_text_primary()), font: font_tabular(), text_trim: ui.TextTrim.Cap, radius: 2.0, pad: ui.Insets.xy(5.0, 2.0) })
                 let ti: u64 = 0
                 for tick in chart_core.compute_price_ticks(vp_eff, plot_h, 8) {
                     let off: f32 = if tick.y < 7.0 { 0.0 } else { tick.y - 7.0 }
-                    v.col(key_with_id("ptick-wrap-", ti), ui.Box { w: .Fixed { pt: 72.0 }, h: .Fixed { pt: plot_h } }) {
+                    v.col(key_with_id("ptick-wrap-", ti), ui.Box { w: .Fixed { pt: price_w }, h: .Fixed { pt: plot_h } }) {
                         mut v =>
                         v.spacer(key_with_id("ptick-spacer-", ti), .Fixed { pt: 1.0 }, .Fixed { pt: off })
-                        v.text(key_with_id("ptick-", ti), tick.label.clone(), axis_st)
+                        v.text_box(key_with_id("ptick-", ti), tick.label.clone(), .Fixed { pt: price_w }, .Hug, axis_st)
                     }
                     ti += 1
                 }
                 if display_bars.len() > 0 {
-                    let last_close: f64 = display_bars[display_bars.len() - 1].close
-                    let ly: f32 = price_to_y(vp_eff, last_close, plot_h)
-                    let loff: f32 = if ly < 7.0 { 0.0 } else { ly - 7.0 }
-                    v.col("live-price-wrap", ui.Box { w: .Fixed { pt: 72.0 }, h: .Fixed { pt: plot_h } }) {
+                    let ly: f32 = price_to_y(vp_eff, last_close_val, plot_h)
+                    let loff: f32 = if ly < 9.0 { 0.0 } else { ly - 9.0 }
+                    v.col("live-price-wrap", ui.Box { w: .Fixed { pt: price_w }, h: .Fixed { pt: plot_h } }) {
                         mut v =>
                         v.spacer("live-price-spacer", .Fixed { pt: 1.0 }, .Fixed { pt: loff })
-                        v.text("live-price", market_core.format_price(last_close, 2), live_st)
+                        v.text("live-price", last_price_str.clone(), live_st)
+                    }
+                }
+                if pane.hovered && pane.hover_y >= 0.0 && pane.hover_y <= plot_h {
+                    let hp: f64 = chart_core.Viewport.y_to_price(vp_eff, pane.hover_y, plot_h)
+                    let hoff: f32 = if pane.hover_y < 9.0 { 0.0 } else { pane.hover_y - 9.0 }
+                    v.col("xhair-price-wrap", ui.Box { w: .Fixed { pt: price_w }, h: .Fixed { pt: plot_h } }) {
+                        mut v =>
+                        v.spacer("xhair-price-spacer", .Fixed { pt: 1.0 }, .Fixed { pt: hoff })
+                        v.text("xhair-price", market_core.format_price(hp, 2), xhair_st)
                     }
                 }
             }
+            v.on_input { move ev => match ev.kind {
+                .Wheel { dy, .. } => .Send(AppMsg.PriceAxisWheel { pane_id: pane_id, dy: dy, plot_w: plot_w }),
+                .Down { clicks, .. } => {
+                    if clicks >= 2 { .Send(AppMsg.ResetAutoScale { pane_id: pane_id }) } else { .Send(AppMsg.SelectPane { pane_id: pane_id }) }
+                }
+                _ => .Pass,
+            } }
+            v.on_drag { ev => match ev.kind {
+                .Start => .Some(AppMsg.PriceAxisDragStart { pane_id: pane_id }),
+                .Move => .Some(AppMsg.PriceAxisDragMove { pane_id: pane_id, dy: ev.dy, plot_w: plot_w }),
+                .End => .Some(AppMsg.PriceAxisDragEnd { pane_id: pane_id }),
+                .Cancel => .None,
+            } }
         }
         let time_sep_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_scale_line()) })
         v.rect("time-axis-sep", ui.Box { style: time_sep_st, w: .Fill, h: .Fixed { pt: 1.0 } })
         let time_bg_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_chart_bg()) })
-        v.stack("time-axis", ui.Box { style: time_bg_st, w: .Fixed { pt: plot_w }, h: .Fixed { pt: 26.0 } }) {
+        v.stack("time-axis", ui.Box { style: time_bg_st, w: .Fixed { pt: plot_w }, h: .Fixed { pt: time_h } }) {
             mut v =>
-            let axis_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_caption() })
-            let bold_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_bold() })
+            let axis_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_caption(), text_trim: ui.TextTrim.Cap })
+            let bold_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_small_bold(), text_trim: ui.TextTrim.Cap })
             let ti: u64 = 0
             for tick in chart_core.compute_time_ticks(display_bars, vp_eff, plot_w, pane.tf, 80.0) {
                 let off: f32 = if tick.x < 24.0 { 0.0 } else { tick.x - 24.0 }
-                v.row(key_with_id("ttick-wrap-", ti), ui.Box { h: .Fixed { pt: 26.0 }, w: .Fixed { pt: plot_w }, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
+                v.row(key_with_id("ttick-wrap-", ti), ui.Box { h: .Fixed { pt: time_h }, w: .Fixed { pt: plot_w }, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
                     mut v =>
                     v.spacer(key_with_id("ttick-spacer-", ti), .Fixed { pt: off }, .Fixed { pt: 1.0 })
                     if tick.bold {
@@ -163,59 +252,140 @@ fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plo
                 }
                 ti += 1
             }
+            // Crosshair timestamp pill (active pane or synced sibling pane).
+            if display_bars.len() > 0 {
+                let pill_info: Option<(f32, i64)> = if pane.hovered && pane.hover_x >= 0.0 && pane.hover_x <= plot_w {
+                    let bf: f64 = chart_core.Viewport.x_to_bar_f64(vp_eff, pane.hover_x, display_bars.len(), plot_w)
+                    let bi: u64 = if bf <= 0.0 { 0 } else { let c = bf.ceil().to_u64(); if c >= display_bars.len() { display_bars.len() - 1 } else { c } }
+                    .Some((pane.hover_x, display_bars[bi].open_time_ms))
+                } else if s.sync_crosshair {
+                    match s.sync_hover_time_ms {
+                        .Some(t_ms) => {
+                            let best_idx: u64 = 0
+                            let best_d: f64 = 0.0
+                            let have: bool = false
+                            let bi: u64 = 0
+                            while bi < display_bars.len() {
+                                let d: f64 = (display_bars[bi].open_time_ms - t_ms).abs().to_f64()
+                                if !have || d < best_d { best_idx = bi; best_d = d; have = true }
+                                bi += 1
+                            }
+                            if have {
+                                let sx: f32 = bar_to_x(vp_eff, best_idx, display_bars.len(), plot_w)
+                                if sx >= 0.0 && sx <= plot_w { .Some((sx, display_bars[best_idx].open_time_ms)) } else { .None }
+                            } else {
+                                .None
+                            }
+                        }
+                        .None => .None,
+                    }
+                } else {
+                    .None
+                }
+                match pill_info {
+                    .Some((px, ts)) => {
+                        let dt = market_core.unix_ms_to_utc(ts)
+                        let lbl: str = "${market_core.format_dd_mon(dt)} ${market_core.format_hhmm(dt)}"
+                        let poff: f32 = if px < 42.0 { 0.0 } else if px + 42.0 > plot_w { if plot_w > 84.0 { plot_w - 84.0 } else { 0.0 } } else { px - 42.0 }
+                        let tpill_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_crosshair_pill()), color: .Some(color_text_primary()), font: font_caption(), text_trim: ui.TextTrim.Cap, radius: 2.0, pad: ui.Insets.xy(6.0, 2.0) })
+                        v.row("xhair-time-wrap", ui.Box { h: .Fixed { pt: time_h }, w: .Fixed { pt: plot_w }, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
+                            mut v =>
+                            v.spacer("xhair-time-spacer", .Fixed { pt: poff }, .Fixed { pt: 1.0 })
+                            v.text("xhair-time", lbl, tpill_st)
+                        }
+                    }
+                    .None => {}
+                }
+            }
         }
+        v.on_input { move ev => match ev.kind {
+            .Wheel { dy, .. } => .Send(AppMsg.TimeAxisWheel { pane_id: pane_id, dy: dy, plot_w: plot_w }),
+            _ => .Pass,
+        } }
+        v.on_drag { ev => match ev.kind {
+            .Start => .Some(AppMsg.TimeAxisDragStart { pane_id: pane_id }),
+            .Move => .Some(AppMsg.TimeAxisDragMove { pane_id: pane_id, dx: ev.dx, plot_w: plot_w }),
+            .End => .Some(AppMsg.TimeAxisDragEnd { pane_id: pane_id }),
+            .Cancel => .None,
+        } }
     }
 }
 
-fn draw_rect_pane(s: AppState, mut v: ui.View<AppMsg>, rects: [chart_core.PaneRect], idx: u64) {
-    if idx >= rects.len() { return }
-    let r = rects[idx]
-    draw_pane(s, mut v, r.pane_id, r.w - 73.0, r.h - 27.0, rects.len() > 1, r.pane_id == s.active_pane)
+pub fn draw_bottom_range_bar(s: AppState, mut v: ui.View<AppMsg>) {
+    let ai_opt: Option<u64> = active_index(s)
+    let (is_log, is_auto): (bool, bool) = match ai_opt {
+        .Some(idx) => (s.panes[idx].vp.log_scale, s.panes[idx].vp.auto_scale),
+        .None => (false, true),
+    }
+    let bar_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_chrome()) })
+    let idle_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 4.0, font: font_caption(), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap, pad: ui.Insets.xy(7.0, 0.0) })
+    let active_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 4.0, font: font_small_bold(), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap, pad: ui.Insets.xy(7.0, 0.0) })
+    let utc_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_tabular(), text_trim: ui.TextTrim.Cap, pad: ui.Insets.xy(6.0, 0.0) })
+    v.row("range-bar", ui.Box { style: bar_id, w: .Fill, h: .Fixed { pt: 28.0 }, gap: 2.0, pad: ui.Insets.xy(10.0, 0.0), align: ui.Align.Center }) {
+        mut v =>
+        v.button_box("range-1d", "1D", .Hug, .Fixed { pt: 22.0 }, idle_st, AppMsg.ApplyQuickRange(1))
+        v.button_box("range-5d", "5D", .Hug, .Fixed { pt: 22.0 }, idle_st, AppMsg.ApplyQuickRange(2))
+        v.button_box("range-1m", "1M", .Hug, .Fixed { pt: 22.0 }, idle_st, AppMsg.ApplyQuickRange(3))
+        v.button_box("range-3m", "3M", .Hug, .Fixed { pt: 22.0 }, idle_st, AppMsg.ApplyQuickRange(4))
+        v.button_box("range-6m", "6M", .Hug, .Fixed { pt: 22.0 }, idle_st, AppMsg.ApplyQuickRange(5))
+        v.button_box("range-ytd", "YTD", .Hug, .Fixed { pt: 22.0 }, idle_st, AppMsg.ApplyQuickRange(6))
+        v.button_box("range-1y", "1Y", .Hug, .Fixed { pt: 22.0 }, idle_st, AppMsg.ApplyQuickRange(7))
+        v.button_box("range-5y", "5Y", .Hug, .Fixed { pt: 22.0 }, idle_st, AppMsg.ApplyQuickRange(8))
+        v.button_box("range-all", "All", .Hug, .Fixed { pt: 22.0 }, idle_st, AppMsg.ApplyQuickRange(9))
+        v.spacer("range-spacer", .Fill, .Fixed { pt: 1.0 })
+        v.text("range-utc", "UTC", utc_st)
+        draw_v_hairline(mut v, "range-hl-r")
+        v.button_box("range-log", "Log", .Hug, .Fixed { pt: 22.0 }, if is_log { active_st } else { idle_st }, AppMsg.ToggleLogScale)
+        v.button_box("range-auto", "Auto", .Hug, .Fixed { pt: 22.0 }, if is_auto { active_st } else { idle_st }, AppMsg.ResetAutoScale { pane_id: s.active_pane })
+    }
 }
 
 pub fn draw_chart_grid(s: AppState, mut v: ui.View<AppMsg>, area_w: f32, area_h: f32) {
-    let rects: Vec<chart_core.PaneRect> = chart_core.layout_panes(s.grid_mode, area_w, area_h, 1.0)
-    match s.grid_mode {
-        .Single => {
-            v.col("grid", ui.Box { w: .Fill, h: .Fill }) {
-                mut v =>
-                draw_rect_pane(s, mut v, rects, 0)
+    let ncols: u64 = chart_core.GridMode.cols(s.grid_mode)
+    let nrows: u64 = chart_core.GridMode.rows(s.grid_mode)
+    let cell_w: f32 = (area_w - (ncols - 1).to_f32()) / ncols.to_f32()
+    let cell_h: f32 = (area_h - (nrows - 1).to_f32()) / nrows.to_f32()
+    let compact: bool = ncols >= 4 || nrows >= 4
+    let price_w: f32 = if compact { 52.0 } else { 68.0 }
+    let time_h: f32 = if compact { 20.0 } else { 24.0 }
+    if cell_w < 40.0 || cell_h < 30.0 {
+        v.col("grid", ui.Box { w: .Fill, h: .Fill }) {
+            mut v =>
+            if s.panes.len() > 0 {
+                draw_pane(s, mut v, s.panes[0].id, area_w - price_w - 1.0, area_h - time_h - 1.0, false, false, price_w, time_h, compact)
             }
         }
-        .SplitV => {
-            v.row("grid", ui.Box { w: .Fill, h: .Fill }) {
-                mut v =>
-                draw_rect_pane(s, mut v, rects, 0)
-                draw_rect_pane(s, mut v, rects, 1)
-            }
-        }
-        .SplitH => {
-            v.col("grid", ui.Box { w: .Fill, h: .Fill }) {
-                mut v =>
-                draw_rect_pane(s, mut v, rects, 0)
-                draw_rect_pane(s, mut v, rects, 1)
-            }
-        }
-        .Quad => {
-            v.row("grid", ui.Box { w: .Fill, h: .Fill }) {
-                mut v =>
-                v.col("grid-left", ui.Box { w: .Fill, h: .Fill }) {
-                    mut v =>
-                    draw_rect_pane(s, mut v, rects, 0)
-                    draw_rect_pane(s, mut v, rects, 2)
+        return
+    }
+    if nrows == 1 {
+        v.row("grid", ui.Box { w: .Fill, h: .Fill }) {
+            mut v =>
+            let c: u64 = 0
+            while c < ncols {
+                if c < s.panes.len() {
+                    draw_pane(s, mut v, s.panes[c].id, cell_w - price_w - 1.0, area_h - time_h - 1.0, ncols > 1, s.panes[c].id == s.active_pane, price_w, time_h, compact)
                 }
-                v.col("grid-right", ui.Box { w: .Fill, h: .Fill }) {
-                    mut v =>
-                    draw_rect_pane(s, mut v, rects, 1)
-                    draw_rect_pane(s, mut v, rects, 3)
-                }
+                c += 1
             }
         }
-        .Custom { .. } => {
-            v.col("grid", ui.Box { w: .Fill, h: .Fill }) {
+        return
+    }
+    v.col("grid", ui.Box { w: .Fill, h: .Fill }) {
+        mut v =>
+        let r: u64 = 0
+        while r < nrows {
+            v.row(key_with_id("grid-row-", r), ui.Box { w: .Fill, h: .Fill }) {
                 mut v =>
-                draw_rect_pane(s, mut v, rects, 0)
+                let c: u64 = 0
+                while c < ncols {
+                    let idx: u64 = r * ncols + c
+                    if idx < s.panes.len() {
+                        draw_pane(s, mut v, s.panes[idx].id, cell_w - price_w - 1.0, cell_h - time_h - 1.0, true, s.panes[idx].id == s.active_pane, price_w, time_h, compact)
+                    }
+                    c += 1
+                }
             }
+            r += 1
         }
     }
 }

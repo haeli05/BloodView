@@ -1,6 +1,6 @@
 namespace bloodview
 
-@derive(Copy, Eq, Show) pub enum ActiveModal { None, SymbolPicker, TradingViewSettings, Indicators }
+@derive(Copy, Eq, Show) pub enum ActiveModal { None, SymbolPicker, TradingViewSettings, Indicators, DrawingTools }
 
 @derive(Copy, Eq, Show) pub enum SidebarTab { Watchlist, Alerts, Paper }
 
@@ -68,5 +68,30 @@ pub enum AppMsg {
     ChartDragStart { pane_id: u64 },
     ChartDragMove { pane_id: u64, dx: f32, dy: f32, plot_w: f32, plot_h: f32 },
     ChartDragEnd { pane_id: u64 },
+    PriceAxisDragStart { pane_id: u64 },
+    PriceAxisDragMove { pane_id: u64, dy: f32, plot_w: f32 },
+    PriceAxisDragEnd { pane_id: u64 },
+    PriceAxisWheel { pane_id: u64, dy: f32, plot_w: f32 },
+    TimeAxisDragStart { pane_id: u64 },
+    TimeAxisDragMove { pane_id: u64, dx: f32, plot_w: f32 },
+    TimeAxisDragEnd { pane_id: u64 },
+    TimeAxisWheel { pane_id: u64, dy: f32, plot_w: f32 },
+    ToggleGridMenu,
+    CloseGridMenu,
+    ToggleSyncSymbol,
+    ToggleSyncTimeframe,
+    ToggleSyncCrosshair,
+    ToggleSyncTime,
+    ToggleSyncDateRange,
+    ToggleSyncDrawings,
+    ToggleSyncIndicators,
+    ToggleMagnetMode,
+    ToggleDrawingsHidden,
+    IndicatorSearchChanged(str),
+    IndicatorCategoryChanged(u64),
+    RemovePaneIndicator { pane_id: u64, idx: u64 },
+    PaperQuickOrder { pane_id: u64, side: alert_core.PaperSide },
+    ApplyQuickRange(u64),
+    ToggleSidebarTab(SidebarTab),
     DismissStatusBanner,
 }

@@ -37,42 +37,45 @@ fn test_pane(kind: bars.ChartKind) -> ChartPane {
         history_requested: false,
         drag_last_dx: 0.0,
         drag_last_dy: 0.0,
+        y_drag_last_dy: 0.0,
+        x_drag_last_dx: 0.0,
+        indicators: [],
     }
 }
 
 test "mesh emits triangles for candles" {
     let cfg: Vec<IndicatorToggle> = []
-    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Candles), make_bars(20), cfg, .None, 800.0, 600.0)
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Candles), make_bars(20), cfg, .None, 800.0, 600.0, false, .None, false)
     assert mesh.tris.len() > 0
 }
 
 test "mesh emits triangles for line" {
     let cfg: Vec<IndicatorToggle> = []
-    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Line), make_bars(20), cfg, .None, 800.0, 600.0)
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Line), make_bars(20), cfg, .None, 800.0, 600.0, false, .None, false)
     assert mesh.tris.len() > 0
 }
 
 test "mesh emits triangles for area" {
     let cfg: Vec<IndicatorToggle> = []
-    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Area), make_bars(20), cfg, .None, 800.0, 600.0)
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Area), make_bars(20), cfg, .None, 800.0, 600.0, false, .None, false)
     assert mesh.tris.len() > 0
 }
 
 test "mesh emits triangles for heikin ashi" {
     let cfg: Vec<IndicatorToggle> = []
-    let mesh = build_pane_mesh(test_pane(bars.ChartKind.HeikinAshi), make_bars(20), cfg, .None, 800.0, 600.0)
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.HeikinAshi), make_bars(20), cfg, .None, 800.0, 600.0, false, .None, false)
     assert mesh.tris.len() > 0
 }
 
 test "mesh emits triangles for renko" {
     let cfg: Vec<IndicatorToggle> = []
-    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Renko), make_bars(20), cfg, .None, 800.0, 600.0)
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Renko), make_bars(20), cfg, .None, 800.0, 600.0, false, .None, false)
     assert mesh.tris.len() > 0
 }
 
 test "mesh emits more than 128 triangles for 200 bars" {
     let cfg: Vec<IndicatorToggle> = []
-    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Candles), make_bars(200), cfg, .None, 800.0, 600.0)
+    let mesh = build_pane_mesh(test_pane(bars.ChartKind.Candles), make_bars(200), cfg, .None, 800.0, 600.0, false, .None, false)
     assert mesh.tris.len() > 128
 }
 
@@ -88,6 +91,14 @@ test "update_pure switches timeframe" {
     let s = AppState.initial()
     AppState.update_pure(mut s, .SetTimeframe(market_core.Timeframe.H1))
     assert s.panes[0].tf == market_core.Timeframe.H1
+    assert s.panes[3].tf == market_core.Timeframe.H1
+    assert s.pending_commands.len() == 4
+    AppState.update_pure(mut s, .ToggleSyncTimeframe)
+    let empty_cmds: Vec<market.HubCommand> = []
+    s.pending_commands = empty_cmds
+    AppState.update_pure(mut s, .SetTimeframe(market_core.Timeframe.D1))
+    assert s.panes[0].tf == market_core.Timeframe.D1
+    assert s.panes[1].tf == market_core.Timeframe.H1
     assert s.pending_commands.len() == 1
 }
 
@@ -276,4 +287,69 @@ test "ChartDragMove requests history on cumulative left pan" {
     AppState.update_pure(mut s, .ChartDragStart { pane_id: 0 })
     AppState.update_pure(mut s, .ChartDragMove { pane_id: 0, dx: -50.0, dy: 0.0, plot_w: 800.0, plot_h: 400.0 })
     assert s.pending_commands.len() == 1
+}
+
+test "mesh renders all 12 drawing tools and respects drawings_hidden" {
+    let bars_v = make_bars(30)
+    let base_pane = test_pane(bars.ChartKind.Candles)
+    let base_count: u64 = build_pane_mesh(base_pane, bars_v, [], .None, 800.0, 600.0, false, .None, false).tris.len()
+    let tools: [chart_core.DrawingTool; 11] = [
+        chart_core.DrawingTool.TrendLine,
+        chart_core.DrawingTool.Ray,
+        chart_core.DrawingTool.ExtendedLine,
+        chart_core.DrawingTool.HorizontalLine,
+        chart_core.DrawingTool.VerticalLine,
+        chart_core.DrawingTool.ParallelChannel,
+        chart_core.DrawingTool.FibRetracement,
+        chart_core.DrawingTool.Rectangle,
+        chart_core.DrawingTool.PriceRange,
+        chart_core.DrawingTool.LongPosition,
+        chart_core.DrawingTool.ShortPosition,
+    ]
+    let i: u64 = 0
+    while i < 11 {
+        let p = test_pane(bars.ChartKind.Candles)
+        p.drawings.push(chart_core.Drawing {
+            id: i + 1,
+            symbol: "NASDAQ:AAPL",
+            tool: tools[i],
+            t1_ms: bars_v[5].open_time_ms,
+            p1: 110.0,
+            t2_ms: bars_v[15].open_time_ms,
+            p2: 120.0,
+            color_rgba: 0xFF0000FF,
+            label: "",
+        })
+        let shown: u64 = build_pane_mesh(p, bars_v, [], .None, 800.0, 600.0, false, .None, false).tris.len()
+        let hidden: u64 = build_pane_mesh(p, bars_v, [], .None, 800.0, 600.0, false, .None, true).tris.len()
+        assert shown > base_count
+        assert hidden == base_count
+        i += 1
+    }
+}
+
+test "mesh renders MACD histogram and ATR sub-pane" {
+    let bars_v = make_bars(60)
+    let p = test_pane(bars.ChartKind.Candles)
+    let base: u64 = build_pane_mesh(p, bars_v, [], .None, 800.0, 600.0, false, .None, false).tris.len()
+    let macd_cfg: Vec<IndicatorToggle> = [IndicatorToggle { name: "MACD (12, 26, 9)", spec: indicators.BuiltinIndicator.Macd { fast: 12, slow: 26, signal: 9 }, enabled: true }]
+    let with_macd: u64 = build_pane_mesh(p, bars_v, macd_cfg, .None, 800.0, 600.0, false, .None, false).tris.len()
+    assert with_macd > base
+    let atr_cfg: Vec<IndicatorToggle> = [IndicatorToggle { name: "ATR 14", spec: indicators.BuiltinIndicator.Atr { period: 14 }, enabled: true }]
+    let with_atr: u64 = build_pane_mesh(p, bars_v, atr_cfg, .None, 800.0, 600.0, false, .None, false).tris.len()
+    assert with_atr > base
+}
+
+test "price_to_y honors log scale geometric midpoint" {
+    let vp = chart_core.Viewport { bar_width_px: 10.0, right_offset_bars: 5.0, price_min: 10.0, price_max: 1000.0, auto_scale: false, log_scale: true }
+    let y: f32 = price_to_y(vp, 100.0, 400.0)
+    assert y > 199.0 && y < 201.0
+}
+
+test "mesh draws synced crosshair line when enabled" {
+    let bars_v = make_bars(30)
+    let p = test_pane(bars.ChartKind.Candles)
+    let base: u64 = build_pane_mesh(p, bars_v, [], .None, 800.0, 600.0, false, .None, false).tris.len()
+    let synced: u64 = build_pane_mesh(p, bars_v, [], .None, 800.0, 600.0, true, .Some(bars_v[20].open_time_ms), false).tris.len()
+    assert synced > base
 }

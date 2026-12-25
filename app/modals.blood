@@ -24,12 +24,128 @@ fn draw_modal_header(mut v: ui.View<AppMsg>, key_prefix: str, title: str) {
         let title_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_bold() })
         v.text("${key_prefix}-title", title, title_st)
         v.spacer("${key_prefix}-header-spacer", .Fill, .Fixed { pt: 1.0 })
-        let close_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 6.0, font: font_bold(), pad: ui.Insets.xy(6.0, 0.0) })
+        let close_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 6.0, font: font_bold(), pad: ui.Insets.xy(6.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
         v.button_styled("${key_prefix}-close", "×", close_st, AppMsg.CloseModal)
     }
 }
 
-/// Centered modal overlay for SymbolPicker, TradingViewSettings and Indicators.
+fn indicator_category_label(cat: u64) -> str {
+    match cat {
+        1 => "Overlays",
+        2 => "Volatility",
+        3 => "Oscillators",
+        4 => "Volume",
+        _ => "All",
+    }
+}
+
+fn indicator_category_color(cat: u64) -> ui.Color {
+    match cat {
+        1 => ui.Color.srgb(200, 16, 24, 1.0),
+        2 => ui.Color.srgb(245, 158, 11, 1.0),
+        3 => ui.Color.srgb(23, 201, 114, 1.0),
+        4 => ui.Color.srgb(59, 130, 246, 1.0),
+        _ => ui.Color.srgb(152, 152, 157, 1.0),
+    }
+}
+
+/// Floating top-right Grid Layout + Sync in Layout dropdown.
+pub fn draw_grid_menu(s: AppState, mut v: ui.View<AppMsg>) {
+    if !s.grid_menu_open { return }
+    let backdrop_id: ui.StyleId = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0, 0, 0, 0.0)) })
+    v.stack("grid-menu-overlay", ui.Box { style: backdrop_id, w: .Fill, h: .Fill }) {
+        mut v =>
+        v.rect("grid-menu-scrim", ui.Box { w: .Fill, h: .Fill })
+        v.on_input { move ev => match ev.kind { .Down { .. } => .Send(AppMsg.CloseGridMenu), _ => .Pass } }
+        v.key(.Escape, ui.Mods {}, AppMsg.CloseGridMenu)
+        v.col("grid-menu-col", ui.Box { w: .Fill, h: .Fill }) {
+            mut v =>
+            v.spacer("grid-menu-top", .Fixed { pt: 1.0 }, .Fixed { pt: 78.0 })
+            v.row("grid-menu-row", ui.Box { w: .Fill, h: .Hug }) {
+                mut v =>
+                v.spacer("grid-menu-left", .Fill, .Fixed { pt: 1.0 })
+                let panel_id: ui.StyleId = panel_style_id(mut v)
+                v.col("grid-menu-panel", ui.Box { style: panel_id, w: .Fixed { pt: 560.0 }, h: .Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) {
+                    mut v =>
+                    let cur_cols: u64 = chart_core.GridMode.cols(s.grid_mode)
+                    let cur_rows: u64 = chart_core.GridMode.rows(s.grid_mode)
+                    let head_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_bold(), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                    v.text("grid-menu-head", "Layout · ${chart_core.GridMode.short_label(s.grid_mode)} (${chart_core.GridMode.pane_count(s.grid_mode)} charts)", head_st)
+                    v.row("grid-menu-cols", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Start }) {
+                        mut v =>
+                        v.col("grid-menu-layout-col", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                            mut v =>
+                            let preset_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_small(), pad: ui.Insets.xy(8.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                            let preset_active: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 6.0, font: font_small(), pad: ui.Insets.xy(8.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                            let presets1: [(u64, u64); 4] = [(1, 1), (2, 1), (1, 2), (2, 2)]
+                            v.row("grid-presets-r1", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                                mut v =>
+                                let pi: u64 = 0
+                                while pi < 4 {
+                                    let (pc, pr) = presets1[pi]
+                                    let is_cur: bool = pc == cur_cols && pr == cur_rows
+                                    v.button_box(md_key("grid-preset-r1", pi), "${pr}×${pc}", .Fill, .Fixed { pt: 28.0 }, if is_cur { preset_active } else { preset_st }, AppMsg.SetGridMode(chart_core.GridMode.from_dims(pc, pr)))
+                                    pi += 1
+                                }
+                            }
+                            let presets2: [(u64, u64); 4] = [(3, 2), (3, 3), (4, 4), (6, 6)]
+                            v.row("grid-presets-r2", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                                mut v =>
+                                let pi: u64 = 0
+                                while pi < 4 {
+                                    let (pc, pr) = presets2[pi]
+                                    let is_cur: bool = pc == cur_cols && pr == cur_rows
+                                    v.button_box(md_key("grid-preset-r2", pi), "${pr}×${pc}", .Fill, .Fixed { pt: 28.0 }, if is_cur { preset_active } else { preset_st }, AppMsg.SetGridMode(chart_core.GridMode.from_dims(pc, pr)))
+                                    pi += 1
+                                }
+                            }
+                            v.text("grid-menu-matrix-label", "Grid size (rows × cols)", head_st)
+                            let r: u64 = 1
+                            while r <= 6 {
+                                v.row(md_key("grid-matrix-row", r), ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                                    mut v =>
+                                    let c: u64 = 1
+                                    while c <= 6 {
+                                        let active: bool = r <= cur_rows && c <= cur_cols
+                                        let cell_st: ui.StyleId = if active {
+                                            v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), radius: 4.0, font: font_small(), pad: ui.Insets.xy(0.0, 0.0) })
+                                        } else {
+                                            v.style(ui.Style { bg: .Some(color_surface()), color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 4.0, font: font_small(), pad: ui.Insets.xy(0.0, 0.0) })
+                                        }
+                                        v.button_box(md_key("grid-cell", r * 10 + c), "", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, cell_st, AppMsg.SetGridMode(chart_core.GridMode.from_dims(c, r)))
+                                        c += 1
+                                    }
+                                }
+                                r += 1
+                            }
+                        }
+                        let hair_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_border()) })
+                        v.rect("grid-menu-hairline", ui.Box { style: hair_id, w: .Fixed { pt: 1.0 }, h: .Fill })
+                        v.col("grid-menu-sync-col", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                            mut v =>
+                            v.text("grid-menu-sync-head", "Sync in Layout", head_st)
+                            let on_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), radius: 6.0, font: font_small(), pad: ui.Insets.xy(8.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                            let off_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 6.0, font: font_small(), pad: ui.Insets.xy(8.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                            v.button_styled("sync-symbol", if s.sync_symbol { "Symbol · ON" } else { "Symbol · OFF" }, if s.sync_symbol { on_st } else { off_st }, AppMsg.ToggleSyncSymbol)
+                            v.button_styled("sync-timeframe", if s.sync_timeframe { "Interval · ON" } else { "Interval · OFF" }, if s.sync_timeframe { on_st } else { off_st }, AppMsg.ToggleSyncTimeframe)
+                            v.button_styled("sync-crosshair", if s.sync_crosshair { "Crosshair · ON" } else { "Crosshair · OFF" }, if s.sync_crosshair { on_st } else { off_st }, AppMsg.ToggleSyncCrosshair)
+                            v.button_styled("sync-time", if s.sync_time { "Time · ON" } else { "Time · OFF" }, if s.sync_time { on_st } else { off_st }, AppMsg.ToggleSyncTime)
+                            v.button_styled("sync-date-range", if s.sync_date_range { "Date range · ON" } else { "Date range · OFF" }, if s.sync_date_range { on_st } else { off_st }, AppMsg.ToggleSyncDateRange)
+                            v.button_styled("sync-drawings", if s.sync_drawings { "Drawings · ON" } else { "Drawings · OFF" }, if s.sync_drawings { on_st } else { off_st }, AppMsg.ToggleSyncDrawings)
+                            v.button_styled("sync-indicators", if s.sync_indicators { "Indicators · ON" } else { "Indicators · OFF" }, if s.sync_indicators { on_st } else { off_st }, AppMsg.ToggleSyncIndicators)
+                            let note_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_small() })
+                            v.text("grid-menu-sync-note", "Vertical scales stay independent. Renko skips Time/Date sync.", note_st)
+                        }
+                    }
+                }
+                v.on_input { move ev => match ev.kind { .Down { .. } => .Send(AppMsg.Noop), _ => .Pass } }
+                v.spacer("grid-menu-right", .Fixed { pt: 12.0 }, .Fixed { pt: 1.0 })
+            }
+        }
+    }
+}
+
+/// Centered modal overlay for SymbolPicker, TradingViewSettings, Indicators and DrawingTools.
 pub fn draw_modal_overlay(s: AppState, mut v: ui.View<AppMsg>) {
     match s.modal {
         .None => return,
@@ -49,8 +165,8 @@ pub fn draw_modal_overlay(s: AppState, mut v: ui.View<AppMsg>) {
                             v.key(.Escape, ui.Mods {}, AppMsg.CloseModal)
                             draw_modal_header(mut v, "symbol", "Select Symbol")
                             let field_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_field()), border: .Some(color_border()), border_w: 1.0, radius: 6.0, color: .Some(color_text_primary()), font: font_body() })
-                            let btn_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
-                            let primary_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), hover_bg: .Some(color_blood_hover()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                            let btn_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                            let primary_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), hover_bg: .Some(color_blood_hover()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
                             v.row("symbol-search-row", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 0.0) }) {
                                 mut v =>
                                 v.field("symbol-search", "Search", s.search_query, ui.FieldSpec { style: field_id }, { move q => AppMsg.SearchQueryChanged(q) })
@@ -100,12 +216,10 @@ pub fn draw_modal_overlay(s: AppState, mut v: ui.View<AppMsg>) {
                             mut v =>
                             v.key(.Escape, ui.Mods {}, AppMsg.CloseModal)
                             draw_modal_header(mut v, "tv", "TradingView Login")
-                            let normal_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
-                            let primary_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), hover_bg: .Some(color_blood_hover()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(12.0, 0.0) })
-                            let active_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                            let normal_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                            let primary_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), hover_bg: .Some(color_blood_hover()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(12.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
                             let field_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_field()), border: .Some(color_border()), border_w: 1.0, radius: 6.0, color: .Some(color_text_primary()), font: font_body() })
                             let body_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_small() })
-                            // Live connection status pill.
                             let (pill_label, pill_col): (str, ui.Color) = match s.connection {
                                 .ConnectedPro { username, plan } => {
                                     if username.is_empty() {
@@ -119,43 +233,22 @@ pub fn draw_modal_overlay(s: AppState, mut v: ui.View<AppMsg>) {
                                 .Error { message } => ("Auth Error", color_blood_hover()),
                                 .Disconnected => ("Free Feeds", color_text_secondary()),
                             }
-                            let pill_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), color: .Some(pill_col), radius: 999.0, font: font_small(), pad: ui.Insets.xy(10.0, 0.0) })
+                            let pill_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), color: .Some(pill_col), radius: 999.0, font: font_small(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
                             v.text("tv-status-pill", pill_label.clone(), pill_st)
-                            v.text("tv-step1", "1. Sign in at tradingview.com in your browser, then paste your session cookie or auth token below.", body_st)
+                            v.text("tv-step1", "1. Click Open TradingView.com in Browser and sign in (complete any Cloudflare check there).", body_st)
+                            v.text("tv-step2", "2. Open DevTools on tradingview.com with Cmd + Option + I.", body_st)
+                            v.text("tv-step3", "3. Chrome/Brave/Arc/Edge: Application tab (or >> -> Application) -> Storage -> Cookies -> https://www.tradingview.com. Safari/Firefox: Storage tab -> Cookies -> tradingview.com.", body_st)
+                            v.text("tv-step4", "4. Type sessionid in Filter. Copy sessionid and sessionid_sign (either the Value or select the row and press Cmd+C — BloodView auto-extracts it), paste below, and click Sign In & Save.", body_st)
                             v.button_styled("tv-open-browser", "Open TradingView.com in Browser", normal_st, AppMsg.TvOpenBrowser)
-                            v.text("tv-cloudflare-note", "If TradingView shows a Cloudflare / Turnstile check, complete it in the browser — BloodView does not bypass it.", body_st)
-                            v.row("tv-mode-row", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 0.0) }) {
-                                mut v =>
-                                v.button_styled("tv-mode-cookies", "Session Cookies", if s.tv_auth_mode == TvAuthMode.Cookies { active_st } else { normal_st }, AppMsg.TvSelectAuthMode(TvAuthMode.Cookies))
-                                v.button_styled("tv-mode-token", "Auth Token", if s.tv_auth_mode == TvAuthMode.AuthToken { active_st } else { normal_st }, AppMsg.TvSelectAuthMode(TvAuthMode.AuthToken))
-                            }
-                            let qp_card_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), border: .Some(color_border()), border_w: 1.0, radius: 8.0 })
-                            v.col("tv-quickpaste-card", ui.Box { style: qp_card_st, w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0) }) {
-                                mut v =>
-                                v.text("tv-quickpaste-label", "Quick paste: paste a Cookie header, curl command, or auth_token snippet", body_st)
-                                v.field("tv-quick-paste", "Paste cookie or token", s.tv_quick_paste, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvQuickPasteChanged(q) })
-                                v.button_styled("tv-extract", "Extract", primary_st, AppMsg.TvApplyQuickPaste)
-                            }
+                            v.text("tv-saved-note", "Only Session ID (sessionid) and Session Sign (sessionid_sign) are used.", body_st)
                             if !s.tv_session_input.is_empty() {
                                 v.text("tv-saved-sessionid", "Saved sessionid: ${tradingview.mask_secret(s.tv_session_input.clone())}", body_st)
                             }
                             if !s.tv_sign_input.is_empty() {
                                 v.text("tv-saved-sign", "Saved sessionid_sign: ${tradingview.mask_secret(s.tv_sign_input.clone())}", body_st)
                             }
-                            if !s.tv_token_input.is_empty() {
-                                v.text("tv-saved-token", "Saved auth_token: ${tradingview.mask_secret(s.tv_token_input.clone())}", body_st)
-                            }
-                            match s.tv_auth_mode {
-                                .Cookies => {
-                                    v.field("tv-sessionid", "Session ID", s.tv_session_input, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvSessionIdChanged(q) })
-                                    v.field("tv-session-sign", "Session sign", s.tv_sign_input, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvSessionSignChanged(q) })
-                                    v.text("tv-cookie-guide", "Find these in DevTools: tradingview.com -> F12 -> Application -> Cookies -> copy sessionid and sessionid_sign.", body_st)
-                                }
-                                .AuthToken => {
-                                    v.field("tv-auth-token", "Auth token", s.tv_token_input, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvAuthTokenChanged(q) })
-                                    v.text("tv-token-note", "Use this if you have a direct auth_token. If TradingView shows a Cloudflare/Turnstile challenge, complete it in the browser first — we never bypass it.", body_st)
-                                }
-                            }
+                            v.field("tv-sessionid", "Session ID", s.tv_session_input, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvSessionIdChanged(q) })
+                            v.field("tv-session-sign", "Session sign", s.tv_sign_input, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvSessionSignChanged(q) })
                             if !s.tv_status_detail.is_empty() {
                                 let detail_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_small() })
                                 v.text("tv-status-detail", s.tv_status_detail.clone(), detail_st)
@@ -187,19 +280,88 @@ pub fn draw_modal_overlay(s: AppState, mut v: ui.View<AppMsg>) {
                         mut v =>
                         v.spacer("modal-left", .Fill, .Fixed { pt: 0.0 })
                         let panel_id: ui.StyleId = panel_style_id(mut v)
-                        v.col("modal-panel", ui.Box { style: panel_id, w: .Fixed { pt: 440.0 }, h: .Hug, gap: 6.0, pad: ui.Insets.all(20.0) }) {
+                        v.col("modal-panel", ui.Box { style: panel_id, w: .Fixed { pt: 580.0 }, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) {
                             mut v =>
                             v.key(.Escape, ui.Mods {}, AppMsg.CloseModal)
                             draw_modal_header(mut v, "ind", "Indicators")
-                            let idle_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
-                            let active_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
-                            let idx: u64 = 0
-                            while idx < s.indicators.len() {
-                                let ind = s.indicators[idx]
-                                let prefix: str = if ind.enabled { "[x] " } else { "[ ] " }
-                                v.button_box(md_key("ind-toggle", idx), "${prefix}${ind.name.clone()}", .Fill, .Fixed { pt: 36.0 }, if ind.enabled { active_st } else { idle_st }, AppMsg.ToggleIndicator(idx))
-                                idx += 1
+                            let field_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_field()), border: .Some(color_border()), border_w: 1.0, radius: 6.0, color: .Some(color_text_primary()), font: font_body() })
+                            v.field("indicator-search", "Search indicators", s.indicator_search, ui.FieldSpec { style: field_id }, { move q => AppMsg.IndicatorSearchChanged(q) })
+                            v.row("ind-cols", ui.Box { w: .Fill, gap: 12.0, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Start }) {
+                                mut v =>
+                                v.col("ind-cat-col", ui.Box { w: .Fixed { pt: 160.0 }, gap: 4.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                                    mut v =>
+                                    let cat_idle: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                                    let cat_active: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                                    let cat_labels: [str; 5] = ["All", "Overlays", "Volatility", "Oscillators", "Volume"]
+                                    let ci: u64 = 0
+                                    while ci < 5 {
+                                        v.button_box(md_key("ind-cat", ci), cat_labels[ci].clone(), .Fill, .Fixed { pt: 32.0 }, if s.indicator_category == ci { cat_active } else { cat_idle }, AppMsg.IndicatorCategoryChanged(ci))
+                                        ci += 1
+                                    }
+                                }
+                                v.scroll("ind-list-scroll", ui.Box { w: .Fill, h: .Fixed { pt: 320.0 } }) {
+                                    mut v =>
+                                    let idle_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                                    let active_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                                    let idx: u64 = 0
+                                    while idx < s.indicators.len() {
+                                        let ind = s.indicators[idx]
+                                        let cat: u64 = indicator_category(ind.spec)
+                                        let show: bool = (s.indicator_category == 0 || s.indicator_category == cat) && contains_ci(ind.name.clone(), s.indicator_search.clone())
+                                        if show {
+                                            let dot_id: ui.StyleId = v.style(ui.Style { bg: .Some(indicator_category_color(cat)) })
+                                            v.row(md_key("ind-row", idx), ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
+                                                mut v =>
+                                                v.rect(md_key("ind-dot", idx), ui.Box { style: dot_id, w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 } })
+                                                let check: str = if ind.enabled { " ✓" } else { "" }
+                                                v.button_box(md_key("ind-toggle", idx), "${ind.name.clone()} · ${indicator_category_label(cat)}${check}", .Fill, .Fixed { pt: 36.0 }, if ind.enabled { active_st } else { idle_st }, AppMsg.ToggleIndicator(idx))
+                                            }
+                                        }
+                                        idx += 1
+                                    }
+                                }
                             }
+                        }
+                        v.spacer("modal-right", .Fill, .Fixed { pt: 0.0 })
+                    }
+                    v.spacer("modal-bottom", .Fill, .Fill)
+                }
+            }
+        }
+        .DrawingTools => {
+            let backdrop_id = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color_scrim()) })
+            v.stack("modal-overlay", ui.Box { style: backdrop_id, w: .Fill, h: .Fill }) {
+                mut v =>
+                v.col("modal-center", ui.Box { w: .Fill, h: .Fill }) {
+                    mut v =>
+                    v.spacer("modal-top", .Fill, .Fill)
+                    v.row("modal-row", ui.Box { w: .Fill, h: .Hug }) {
+                        mut v =>
+                        v.spacer("modal-left", .Fill, .Fixed { pt: 0.0 })
+                        let panel_id: ui.StyleId = panel_style_id(mut v)
+                        v.col("modal-panel", ui.Box { style: panel_id, w: .Fixed { pt: 440.0 }, h: .Hug, gap: 6.0, pad: ui.Insets.all(20.0) }) {
+                            mut v =>
+                            v.key(.Escape, ui.Mods {}, AppMsg.CloseModal)
+                            draw_modal_header(mut v, "draw", "Drawing Tools")
+                            let idle_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                            let active_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0), text_align: .Some(ui.TextAlign.Center), text_trim: ui.TextTrim.Cap })
+                            let head_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_bold() })
+                            v.text("draw-head-lines", "Lines", head_st)
+                            v.button_styled("draw-cursor", if s.active_tool == chart_core.DrawingTool.Cursor { "✓ Cursor" } else { "Cursor" }, if s.active_tool == chart_core.DrawingTool.Cursor { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.Cursor))
+                            v.button_styled("draw-trend", if s.active_tool == chart_core.DrawingTool.TrendLine { "✓ Trend Line" } else { "Trend Line" }, if s.active_tool == chart_core.DrawingTool.TrendLine { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.TrendLine))
+                            v.button_styled("draw-ray", if s.active_tool == chart_core.DrawingTool.Ray { "✓ Ray" } else { "Ray" }, if s.active_tool == chart_core.DrawingTool.Ray { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.Ray))
+                            v.button_styled("draw-extended", if s.active_tool == chart_core.DrawingTool.ExtendedLine { "✓ Extended Line" } else { "Extended Line" }, if s.active_tool == chart_core.DrawingTool.ExtendedLine { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.ExtendedLine))
+                            v.button_styled("draw-hline", if s.active_tool == chart_core.DrawingTool.HorizontalLine { "✓ Horizontal Line" } else { "Horizontal Line" }, if s.active_tool == chart_core.DrawingTool.HorizontalLine { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.HorizontalLine))
+                            v.button_styled("draw-vline", if s.active_tool == chart_core.DrawingTool.VerticalLine { "✓ Vertical Line" } else { "Vertical Line" }, if s.active_tool == chart_core.DrawingTool.VerticalLine { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.VerticalLine))
+                            v.text("draw-head-channels", "Channels & Fib", head_st)
+                            v.button_styled("draw-channel", if s.active_tool == chart_core.DrawingTool.ParallelChannel { "✓ Parallel Channel" } else { "Parallel Channel" }, if s.active_tool == chart_core.DrawingTool.ParallelChannel { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.ParallelChannel))
+                            v.button_styled("draw-fib", if s.active_tool == chart_core.DrawingTool.FibRetracement { "✓ Fib Retracement" } else { "Fib Retracement" }, if s.active_tool == chart_core.DrawingTool.FibRetracement { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.FibRetracement))
+                            v.text("draw-head-shapes", "Shapes & Measure", head_st)
+                            v.button_styled("draw-rect", if s.active_tool == chart_core.DrawingTool.Rectangle { "✓ Rectangle" } else { "Rectangle" }, if s.active_tool == chart_core.DrawingTool.Rectangle { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.Rectangle))
+                            v.button_styled("draw-range", if s.active_tool == chart_core.DrawingTool.PriceRange { "✓ Price Range" } else { "Price Range" }, if s.active_tool == chart_core.DrawingTool.PriceRange { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.PriceRange))
+                            v.text("draw-head-positions", "Positions", head_st)
+                            v.button_styled("draw-long", if s.active_tool == chart_core.DrawingTool.LongPosition { "✓ Long Position" } else { "Long Position" }, if s.active_tool == chart_core.DrawingTool.LongPosition { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.LongPosition))
+                            v.button_styled("draw-short", if s.active_tool == chart_core.DrawingTool.ShortPosition { "✓ Short Position" } else { "Short Position" }, if s.active_tool == chart_core.DrawingTool.ShortPosition { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.ShortPosition))
                         }
                         v.spacer("modal-right", .Fill, .Fixed { pt: 0.0 })
                     }

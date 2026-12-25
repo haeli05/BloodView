@@ -20,6 +20,9 @@ pub struct ChartPane {
     pub history_requested: bool,
     pub drag_last_dx: f32,
     pub drag_last_dy: f32,
+    pub y_drag_last_dy: f32,
+    pub x_drag_last_dx: f32,
+    pub indicators: Vec<IndicatorToggle>,
 }
 
 pub struct WorkspaceTab {
@@ -79,6 +82,74 @@ pub struct AppState {
     pub tv_quick_paste: str,
     pub tv_status_detail: str,
     pub dirty_open_tv_browser: bool,
+    pub grid_menu_open: bool,
+    pub sync_symbol: bool,
+    pub sync_timeframe: bool,
+    pub sync_crosshair: bool,
+    pub sync_time: bool,
+    pub sync_date_range: bool,
+    pub sync_drawings: bool,
+    pub sync_indicators: bool,
+    pub sync_hover_time_ms: Option<i64>,
+    pub indicator_search: str,
+    pub indicator_category: u64,
+    pub magnet_mode: bool,
+    pub drawings_hidden: bool,
+}
+
+pub fn default_indicators() -> Vec<IndicatorToggle> {
+    let out: Vec<IndicatorToggle> = []
+    out.push(IndicatorToggle { name: "SMA 20", spec: indicators.BuiltinIndicator.Sma { period: 20, color: 4294901761 }, enabled: false })
+    out.push(IndicatorToggle { name: "SMA 50", spec: indicators.BuiltinIndicator.Sma { period: 50, color: 16711935 }, enabled: false })
+    out.push(IndicatorToggle { name: "SMA 200", spec: indicators.BuiltinIndicator.Sma { period: 200, color: 4278190335 }, enabled: false })
+    out.push(IndicatorToggle { name: "EMA 9", spec: indicators.BuiltinIndicator.Ema { period: 9, color: 16763955 }, enabled: false })
+    out.push(IndicatorToggle { name: "EMA 21", spec: indicators.BuiltinIndicator.Ema { period: 21, color: 4294901761 }, enabled: false })
+    out.push(IndicatorToggle { name: "EMA 50", spec: indicators.BuiltinIndicator.Ema { period: 50, color: 16711935 }, enabled: false })
+    out.push(IndicatorToggle { name: "EMA 200", spec: indicators.BuiltinIndicator.Ema { period: 200, color: 4278190335 }, enabled: false })
+    out.push(IndicatorToggle { name: "VWAP", spec: indicators.BuiltinIndicator.Vwap, enabled: false })
+    out.push(IndicatorToggle { name: "Bollinger Bands (20, 2)", spec: indicators.BuiltinIndicator.Bollinger { period: 20, mult_x10: 20 }, enabled: false })
+    out.push(IndicatorToggle { name: "ATR 14", spec: indicators.BuiltinIndicator.Atr { period: 14 }, enabled: false })
+    out.push(IndicatorToggle { name: "RSI 14", spec: indicators.BuiltinIndicator.Rsi { period: 14 }, enabled: false })
+    out.push(IndicatorToggle { name: "RSI 7", spec: indicators.BuiltinIndicator.Rsi { period: 7 }, enabled: false })
+    out.push(IndicatorToggle { name: "MACD (12, 26, 9)", spec: indicators.BuiltinIndicator.Macd { fast: 12, slow: 26, signal: 9 }, enabled: false })
+    out.push(IndicatorToggle { name: "Volume", spec: indicators.BuiltinIndicator.Volume, enabled: true })
+    out
+}
+
+pub fn clone_indicator_toggles(src: [IndicatorToggle]) -> Vec<IndicatorToggle> {
+    let out: Vec<IndicatorToggle> = []
+    for t in src {
+        out.push(IndicatorToggle { name: t.name.clone(), spec: t.spec, enabled: t.enabled })
+    }
+    out
+}
+
+pub fn indicator_category(spec: indicators.BuiltinIndicator) -> u64 {
+    match spec {
+        .Sma { .. } | .Ema { .. } | .Vwap => 1,
+        .Bollinger { .. } | .Atr { .. } => 2,
+        .Rsi { .. } | .Macd { .. } => 3,
+        .Volume => 4,
+    }
+}
+
+fn ascii_lower_byte(b: u8) -> u8 { if b >= 65 && b <= 90 { b + 32 } else { b } }
+
+pub fn contains_ci(haystack: str, needle: str) -> bool {
+    if needle.is_empty() { return true }
+    if needle.len() > haystack.len() { return false }
+    let i: u64 = 0
+    while i + needle.len() <= haystack.len() {
+        let ok: bool = true
+        let j: u64 = 0
+        while j < needle.len() {
+            if ascii_lower_byte(haystack.byte(i + j)) != ascii_lower_byte(needle.byte(j)) { ok = false; break }
+            j += 1
+        }
+        if ok { return true }
+        i += 1
+    }
+    false
 }
 
 fn make_pane(id: u64, symbol: str, source: market_core.DataSource) -> ChartPane {
@@ -100,6 +171,9 @@ fn make_pane(id: u64, symbol: str, source: market_core.DataSource) -> ChartPane 
         history_requested: false,
         drag_last_dx: 0.0,
         drag_last_dy: 0.0,
+        y_drag_last_dy: 0.0,
+        x_drag_last_dx: 0.0,
+        indicators: default_indicators(),
     }
 }
 
@@ -150,6 +224,9 @@ fn clone_pane(p: ChartPane) -> ChartPane {
         history_requested: false,
         drag_last_dx: 0.0,
         drag_last_dy: 0.0,
+        y_drag_last_dy: 0.0,
+        x_drag_last_dx: 0.0,
+        indicators: clone_indicator_toggles(p.indicators),
     }
 }
 
@@ -280,15 +357,7 @@ pub fn AppState.initial() -> AppState {
     let tabs: Vec<WorkspaceTab> = []
     tabs.push(WorkspaceTab { id: 0, title: "BTC/USDT", is_empty_page: false, panes: clone_panes(panes), active_pane: 0, grid_mode: chart_core.GridMode.Single })
     tabs.push(WorkspaceTab { id: 1, title: "AAPL", is_empty_page: false, panes: tab1_panes, active_pane: 4, grid_mode: chart_core.GridMode.Single })
-    let ind_toggles: Vec<IndicatorToggle> = []
-    ind_toggles.push(IndicatorToggle { name: "SMA 20", spec: indicators.BuiltinIndicator.Sma { period: 20, color: 4294901761 }, enabled: false })
-    ind_toggles.push(IndicatorToggle { name: "EMA 50", spec: indicators.BuiltinIndicator.Ema { period: 50, color: 16711935 }, enabled: false })
-    ind_toggles.push(IndicatorToggle { name: "EMA 200", spec: indicators.BuiltinIndicator.Ema { period: 200, color: 4278190335 }, enabled: false })
-    ind_toggles.push(IndicatorToggle { name: "Bollinger 20/2.0", spec: indicators.BuiltinIndicator.Bollinger { period: 20, mult_x10: 20 }, enabled: false })
-    ind_toggles.push(IndicatorToggle { name: "VWAP", spec: indicators.BuiltinIndicator.Vwap, enabled: false })
-    ind_toggles.push(IndicatorToggle { name: "Volume", spec: indicators.BuiltinIndicator.Volume, enabled: true })
-    ind_toggles.push(IndicatorToggle { name: "RSI 14", spec: indicators.BuiltinIndicator.Rsi { period: 14 }, enabled: false })
-    ind_toggles.push(IndicatorToggle { name: "MACD 12/26/9", spec: indicators.BuiltinIndicator.Macd { fast: 12, slow: 26, signal: 9 }, enabled: false })
+    let ind_toggles: Vec<IndicatorToggle> = default_indicators()
     let watchlist: Vec<str> = []
     watchlist.push("BINANCE:BTCUSDT")
     watchlist.push("BINANCE:ETHUSDT")
@@ -348,6 +417,19 @@ pub fn AppState.initial() -> AppState {
         tv_quick_paste: "",
         tv_status_detail: "",
         dirty_open_tv_browser: false,
+        grid_menu_open: false,
+        sync_symbol: false,
+        sync_timeframe: true,
+        sync_crosshair: true,
+        sync_time: false,
+        sync_date_range: false,
+        sync_drawings: false,
+        sync_indicators: false,
+        sync_hover_time_ms: .None,
+        indicator_search: "",
+        indicator_category: 0,
+        magnet_mode: false,
+        drawings_hidden: false,
     }
 }
 
@@ -492,7 +574,37 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                 .None => {}
             }
         }
-        .SetGridMode(mode) => s.grid_mode = mode
+        .SetGridMode(mode) => {
+            s.grid_mode = mode
+            s.grid_menu_open = false
+            let want: u64 = chart_core.GridMode.pane_count(mode)
+            if s.panes.len() == 0 {
+                let np = make_pane(0, "BINANCE:BTCUSDT", market_core.DataSource.Binance)
+                s.panes.push(np)
+                s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: 0, source: market_core.DataSource.Binance, symbol: "BINANCE:BTCUSDT", tf: market_core.Timeframe.M15, bars: 200 })
+            }
+            while s.panes.len() < want {
+                let tmpl_idx: u64 = (s.next_pane_id - 1) % (s.panes.len() + 1)
+                let use_idx: u64 = if tmpl_idx < s.panes.len() { tmpl_idx } else { 0 }
+                let tsym: str = s.panes[use_idx].symbol.clone()
+                let tsrc = s.panes[use_idx].source
+                let ttf = s.panes[use_idx].tf
+                let pid = s.next_pane_id
+                s.next_pane_id += 1
+                let np = make_pane(pid, tsym.clone(), tsrc)
+                np.tf = ttf
+                let reuse: bool = s.panes[use_idx].raw_bars.len() > 0
+                if reuse {
+                    for b in s.panes[use_idx].raw_bars {
+                        np.raw_bars.push(b)
+                    }
+                }
+                s.panes.push(np)
+                if !reuse {
+                    s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: pid, source: tsrc, symbol: tsym.clone(), tf: ttf, bars: 200 })
+                }
+            }
+        }
         .CycleGridMode => s.grid_mode = chart_core.GridMode.next(s.grid_mode)
         .SelectSymbol { symbol, source } => {
             match active_index(s) {
@@ -507,6 +619,23 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     s.is_empty_page = false
                     set_active_tab_title(mut s, short_symbol(symbol.clone()), false)
                     s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: s.panes[idx].id, source: source, symbol: symbol.clone(), tf: tf, bars: 200 })
+                    if s.sync_symbol {
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != idx && (s.panes[i].symbol != symbol || s.panes[i].source != source) {
+                                let otf = s.panes[i].tf
+                                let opid = s.panes[i].id
+                                s.panes[i].symbol = symbol.clone()
+                                s.panes[i].source = source
+                                s.panes[i].raw_bars = []
+                                s.panes[i].draft_anchor = .None
+                                s.panes[i].vp = chart_core.Viewport.default()
+                                s.panes[i].history_requested = false
+                                s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: opid, source: source, symbol: symbol.clone(), tf: otf, bars: 200 })
+                            }
+                            i += 1
+                        }
+                    }
                 }
                 .None => {
                     let pid = s.next_pane_id
@@ -531,6 +660,23 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     s.panes[idx].vp = chart_core.Viewport.default()
                     s.panes[idx].history_requested = false
                     s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: pid, source: source, symbol: symbol.clone(), tf: tf, bars: 200 })
+                    if s.sync_timeframe {
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != idx && s.panes[i].tf != tf {
+                                let osrc = s.panes[i].source
+                                let osym: str = s.panes[i].symbol.clone()
+                                let opid = s.panes[i].id
+                                s.panes[i].tf = tf
+                                s.panes[i].raw_bars = []
+                                s.panes[i].draft_anchor = .None
+                                s.panes[i].vp = chart_core.Viewport.default()
+                                s.panes[i].history_requested = false
+                                s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: opid, source: osrc, symbol: osym.clone(), tf: tf, bars: 200 })
+                            }
+                            i += 1
+                        }
+                    }
                 }
                 .None => {}
             }
@@ -558,6 +704,22 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     s.panes[idx].draft_anchor = .None
                     s.panes[idx].history_requested = false
                     s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: pid, source: source, symbol: symbol.clone(), tf: tf, bars: 200 })
+                    if s.sync_symbol {
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != idx && s.panes[i].source != source {
+                                let otf = s.panes[i].tf
+                                let osym: str = s.panes[i].symbol.clone()
+                                let opid = s.panes[i].id
+                                s.panes[i].source = source
+                                s.panes[i].raw_bars = []
+                                s.panes[i].draft_anchor = .None
+                                s.panes[i].history_requested = false
+                                s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: opid, source: source, symbol: osym.clone(), tf: otf, bars: 200 })
+                            }
+                            i += 1
+                        }
+                    }
                 }
                 .None => {}
             }
@@ -593,6 +755,14 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     s.panes[idx].hover_y = y
                     s.panes[idx].last_plot_w = plot_w
                     s.panes[idx].last_plot_h = plot_h
+                    if s.panes[idx].raw_bars.len() > 0 {
+                        let bf: f64 = chart_core.Viewport.x_to_bar_f64(s.panes[idx].vp, x, s.panes[idx].raw_bars.len(), plot_w)
+                        let bi: u64 = 0
+                        if bf > 0.0 { bi = bf.ceil().to_u64() }
+                        if bi < s.panes[idx].raw_bars.len() {
+                            s.sync_hover_time_ms = .Some(s.panes[idx].raw_bars[bi].open_time_ms)
+                        }
+                    }
                 }
                 .None => {}
             }
@@ -602,6 +772,7 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                 .Some(idx) => s.panes[idx].hovered = false
                 .None => {}
             }
+            s.sync_hover_time_ms = .None
         }
         .ChartPan { pane_id, dx, dy, plot_w, plot_h } => {
             match pane_index(s, pane_id) {
@@ -611,6 +782,14 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     s.panes[idx].vp = vp
                     s.panes[idx].last_plot_w = plot_w
                     s.panes[idx].last_plot_h = plot_h
+                    if s.sync_time {
+                        let nr = s.panes[idx].vp.right_offset_bars
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != idx && s.panes[i].kind != bars.ChartKind.Renko { s.panes[i].vp.right_offset_bars = nr }
+                            i += 1
+                        }
+                    }
                     if dx < -40.0 && !s.panes[idx].history_requested {
                         s.panes[idx].history_requested = true
                         s.pending_commands.push(market.HubCommand.RequestMoreHistory { pane_id: pane_id, source: s.panes[idx].source, extra_bars: 200 })
@@ -642,6 +821,14 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     s.panes[idx].vp = vp
                     s.panes[idx].last_plot_w = plot_w
                     s.panes[idx].last_plot_h = plot_h
+                    if s.sync_time {
+                        let nr = s.panes[idx].vp.right_offset_bars
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != idx && s.panes[i].kind != bars.ChartKind.Renko { s.panes[i].vp.right_offset_bars = nr }
+                            i += 1
+                        }
+                    }
                     if dx < -40.0 && !s.panes[idx].history_requested {
                         s.panes[idx].history_requested = true
                         s.pending_commands.push(market.HubCommand.RequestMoreHistory { pane_id: pane_id, source: s.panes[idx].source, extra_bars: 200 })
@@ -665,6 +852,15 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     let vp = s.panes[idx].vp
                     chart_core.Viewport.zoom_at(mut vp, anchor_x, factor, s.panes[idx].raw_bars.len(), plot_w)
                     s.panes[idx].vp = vp
+                    if s.sync_date_range {
+                        let nw = s.panes[idx].vp.bar_width_px
+                        let nr = s.panes[idx].vp.right_offset_bars
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != idx && s.panes[i].kind != bars.ChartKind.Renko { s.panes[i].vp.bar_width_px = nw; s.panes[i].vp.right_offset_bars = nr }
+                            i += 1
+                        }
+                    }
                 }
                 .None => {}
             }
@@ -693,6 +889,46 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                         if bi >= bar_count { bi = bar_count - 1 }
                         let t_ms: i64 = s.panes[idx].raw_bars[bi].open_time_ms
                         let price: f64 = chart_core.Viewport.y_to_price(vp, y, plot_h)
+                        if s.magnet_mode {
+                            let bar = s.panes[idx].raw_bars[bi]
+                            let cands: [f64; 4] = [bar.open, bar.high, bar.low, bar.close]
+                            let best: f64 = cands[0]
+                            let best_d: f64 = (price - best).abs()
+                            let ci: u64 = 1
+                            while ci < 4 {
+                                let d: f64 = (price - cands[ci]).abs()
+                                if d < best_d { best_d = d; best = cands[ci] }
+                                ci += 1
+                            }
+                            price = best
+                        }
+                        if chart_core.DrawingTool.is_single_click(s.active_tool) {
+                            s.panes[idx].draft_anchor = .None
+                            let drawing = chart_core.Drawing {
+                                id: s.next_drawing_id,
+                                symbol: s.panes[idx].symbol.clone(),
+                                tool: s.active_tool,
+                                t1_ms: t_ms,
+                                p1: price,
+                                t2_ms: t_ms,
+                                p2: price,
+                                color_rgba: 3356498175,
+                                label: "",
+                            }
+                            s.next_drawing_id += 1
+                            s.panes[idx].drawings.push(chart_core.Drawing.clone_drawing(drawing))
+                            if s.sync_drawings {
+                                let i: u64 = 0
+                                while i < s.panes.len() {
+                                    if i != idx && s.panes[i].symbol == drawing.symbol {
+                                        s.panes[i].drawings.push(chart_core.Drawing { id: s.next_drawing_id, symbol: drawing.symbol.clone(), tool: drawing.tool, t1_ms: drawing.t1_ms, p1: drawing.p1, t2_ms: drawing.t2_ms, p2: drawing.p2, color_rgba: drawing.color_rgba, label: drawing.label.clone() })
+                                        s.next_drawing_id += 1
+                                    }
+                                    i += 1
+                                }
+                            }
+                            s.dirty_save_drawings = true
+                        } else {
                         match s.panes[idx].draft_anchor {
                             .None => {
                                 s.panes[idx].draft_anchor = .Some((t_ms, price))
@@ -717,8 +953,19 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                                 }
                                 s.next_drawing_id += 1
                                 s.panes[idx].drawings.push(chart_core.Drawing.clone_drawing(drawing))
+                                if s.sync_drawings {
+                                    let i: u64 = 0
+                                    while i < s.panes.len() {
+                                        if i != idx && s.panes[i].symbol == drawing.symbol {
+                                            s.panes[i].drawings.push(chart_core.Drawing { id: s.next_drawing_id, symbol: drawing.symbol.clone(), tool: drawing.tool, t1_ms: drawing.t1_ms, p1: drawing.p1, t2_ms: drawing.t2_ms, p2: drawing.p2, color_rgba: drawing.color_rgba, label: drawing.label.clone() })
+                                            s.next_drawing_id += 1
+                                        }
+                                        i += 1
+                                    }
+                                }
                                 s.dirty_save_drawings = true
                             }
+                        }
                         }
                     }
                 }
@@ -748,8 +995,26 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
             s.pending_commands.push(market.HubCommand.Search { source: src, query: s.search_query.clone() })
         }
         .ToggleIndicator(idx) => {
-            if idx < s.indicators.len() {
-                s.indicators[idx].enabled = !s.indicators[idx].enabled
+            match active_index(s) {
+                .Some(ai) => {
+                    if idx < s.panes[ai].indicators.len() {
+                        s.panes[ai].indicators[idx].enabled = !s.panes[ai].indicators[idx].enabled
+                        if s.sync_indicators {
+                            let i: u64 = 0
+                            while i < s.panes.len() {
+                                if i != ai && idx < s.panes[i].indicators.len() {
+                                    s.panes[i].indicators[idx].enabled = s.panes[ai].indicators[idx].enabled
+                                }
+                                i += 1
+                            }
+                        }
+                    }
+                }
+                .None => {}
+            }
+            match active_index(s) {
+                .Some(ai) => { if idx < s.panes[ai].indicators.len() { s.indicators = clone_indicator_toggles(s.panes[ai].indicators) } }
+                .None => { if idx < s.indicators.len() { s.indicators[idx].enabled = !s.indicators[idx].enabled } }
             }
         }
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
@@ -806,6 +1071,23 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     s.is_empty_page = false
                     set_active_tab_title(mut s, short_symbol(new_symbol.clone()), false)
                     s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: s.panes[idx].id, source: new_source, symbol: new_symbol.clone(), tf: tf, bars: 200 })
+                    if s.sync_symbol {
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != idx && (s.panes[i].symbol != new_symbol || s.panes[i].source != new_source) {
+                                let otf = s.panes[i].tf
+                                let opid = s.panes[i].id
+                                s.panes[i].symbol = new_symbol.clone()
+                                s.panes[i].source = new_source
+                                s.panes[i].raw_bars = []
+                                s.panes[i].draft_anchor = .None
+                                s.panes[i].vp = chart_core.Viewport.default()
+                                s.panes[i].history_requested = false
+                                s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: opid, source: new_source, symbol: new_symbol.clone(), tf: otf, bars: 200 })
+                            }
+                            i += 1
+                        }
+                    }
                 }
                 .None => {
                     let pid = s.next_pane_id
@@ -930,8 +1212,8 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
             }
         }
         .PineSave => s.dirty_save_pine = true
-        .TvSessionIdChanged(q) => s.tv_session_input = q
-        .TvSessionSignChanged(q) => s.tv_sign_input = q
+        .TvSessionIdChanged(q) => s.tv_session_input = tradingview.sanitize_secret_input(q.clone())
+        .TvSessionSignChanged(q) => s.tv_sign_input = tradingview.sanitize_secret_input(q.clone())
         .TvAuthTokenChanged(q) => s.tv_token_input = q
         .TvSelectAuthMode(m) => s.tv_auth_mode = m
         .TvQuickPasteChanged(q) => s.tv_quick_paste = q
@@ -973,13 +1255,14 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
             }
         }
         .TvConnectAndTest => {
-            if s.tv_session_input.is_empty() && s.tv_sign_input.is_empty() && s.tv_token_input.is_empty() {
-                s.tv_status_detail = "Enter a sessionid, sessionid_sign, or auth_token"
+            if s.tv_session_input.is_empty() && s.tv_sign_input.is_empty() {
+                s.tv_status_detail = "Enter a sessionid or sessionid_sign"
             } else {
+                s.tv_token_input = ""
                 s.tv_creds = market_core.TvCredentials {
                     sessionid: s.tv_session_input.clone(),
                     sessionid_sign: s.tv_sign_input.clone(),
-                    auth_token: s.tv_token_input.clone(),
+                    auth_token: "",
                 }
                 s.dirty_save_creds = true
                 s.pending_commands.push(market.HubCommand.SetTvCredentials(market_core.TvCredentials.clone_creds(s.tv_creds)))
@@ -1079,6 +1362,263 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     .None => {}
                 }
             }
+        }
+        .PriceAxisDragStart { pane_id } => {
+            match pane_index(s, pane_id) { .Some(idx) => s.panes[idx].y_drag_last_dy = 0.0, .None => {} }
+        }
+        .PriceAxisDragMove { pane_id, dy, plot_w } => {
+            match pane_index(s, pane_id) {
+                .Some(idx) => {
+                    let ddy: f32 = dy - s.panes[idx].y_drag_last_dy
+                    s.panes[idx].y_drag_last_dy = dy
+                    if ddy != 0.0 {
+                        let vp = s.panes[idx].vp
+                        if vp.auto_scale {
+                            chart_core.Viewport.fit_y(mut vp, bars.transform_bars(s.panes[idx].raw_bars, s.panes[idx].kind, 0.0), plot_w)
+                        }
+                        chart_core.Viewport.zoom_y_px(mut vp, ddy)
+                        s.panes[idx].vp = vp
+                    }
+                }
+                .None => {}
+            }
+        }
+        .PriceAxisDragEnd { pane_id } => {
+            match pane_index(s, pane_id) { .Some(idx) => s.panes[idx].y_drag_last_dy = 0.0, .None => {} }
+        }
+        .PriceAxisWheel { pane_id, dy, plot_w } => {
+            match pane_index(s, pane_id) {
+                .Some(idx) => {
+                    let vp = s.panes[idx].vp
+                    if vp.auto_scale {
+                        chart_core.Viewport.fit_y(mut vp, bars.transform_bars(s.panes[idx].raw_bars, s.panes[idx].kind, 0.0), plot_w)
+                    }
+                    let factor: f64 = if dy < 0.0 { 0.9 } else if dy > 0.0 { 1.1 } else { 1.0 }
+                    if factor != 1.0 { chart_core.Viewport.zoom_y(mut vp, factor) }
+                    s.panes[idx].vp = vp
+                }
+                .None => {}
+            }
+        }
+        .TimeAxisDragStart { pane_id } => {
+            match pane_index(s, pane_id) { .Some(idx) => s.panes[idx].x_drag_last_dx = 0.0, .None => {} }
+        }
+        .TimeAxisDragMove { pane_id, dx, plot_w } => {
+            match pane_index(s, pane_id) {
+                .Some(idx) => {
+                    let ddx: f32 = dx - s.panes[idx].x_drag_last_dx
+                    s.panes[idx].x_drag_last_dx = dx
+                    if ddx != 0.0 {
+                        let vp = s.panes[idx].vp
+                        let factor: f32 = (-ddx.to_f64() * 0.6931471805599453 / 160.0).exp().to_f32()
+                        chart_core.Viewport.zoom_at(mut vp, plot_w, factor, s.panes[idx].raw_bars.len(), plot_w)
+                        s.panes[idx].vp = vp
+                        if s.sync_date_range {
+                            let nw = s.panes[idx].vp.bar_width_px
+                            let nr = s.panes[idx].vp.right_offset_bars
+                            let i: u64 = 0
+                            while i < s.panes.len() {
+                                if i != idx && s.panes[i].kind != bars.ChartKind.Renko { s.panes[i].vp.bar_width_px = nw; s.panes[i].vp.right_offset_bars = nr }
+                                i += 1
+                            }
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+        .TimeAxisDragEnd { pane_id } => {
+            match pane_index(s, pane_id) { .Some(idx) => s.panes[idx].x_drag_last_dx = 0.0, .None => {} }
+        }
+        .TimeAxisWheel { pane_id, dy, plot_w } => {
+            match pane_index(s, pane_id) {
+                .Some(idx) => {
+                    let factor: f32 = if dy < 0.0 { 1.1 } else if dy > 0.0 { 0.9 } else { 1.0 }
+                    if factor != 1.0 {
+                        let vp = s.panes[idx].vp
+                        chart_core.Viewport.zoom_at(mut vp, plot_w, factor, s.panes[idx].raw_bars.len(), plot_w)
+                        s.panes[idx].vp = vp
+                        if s.sync_date_range {
+                            let nw = s.panes[idx].vp.bar_width_px
+                            let nr = s.panes[idx].vp.right_offset_bars
+                            let i: u64 = 0
+                            while i < s.panes.len() {
+                                if i != idx && s.panes[i].kind != bars.ChartKind.Renko { s.panes[i].vp.bar_width_px = nw; s.panes[i].vp.right_offset_bars = nr }
+                                i += 1
+                            }
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+        .ToggleGridMenu => s.grid_menu_open = !s.grid_menu_open
+        .CloseGridMenu => s.grid_menu_open = false
+        .ToggleSyncSymbol => {
+            s.sync_symbol = !s.sync_symbol
+            if s.sync_symbol {
+                match active_index(s) {
+                    .Some(ai) => {
+                        let sym: str = s.panes[ai].symbol.clone()
+                        let src = s.panes[ai].source
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != ai && (s.panes[i].symbol != sym || s.panes[i].source != src) {
+                                let otf = s.panes[i].tf
+                                let opid = s.panes[i].id
+                                s.panes[i].symbol = sym.clone()
+                                s.panes[i].source = src
+                                s.panes[i].raw_bars = []
+                                s.panes[i].draft_anchor = .None
+                                s.panes[i].vp = chart_core.Viewport.default()
+                                s.panes[i].history_requested = false
+                                s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: opid, source: src, symbol: sym.clone(), tf: otf, bars: 200 })
+                            }
+                            i += 1
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        .ToggleSyncTimeframe => {
+            s.sync_timeframe = !s.sync_timeframe
+            if s.sync_timeframe {
+                match active_index(s) {
+                    .Some(ai) => {
+                        let otf = s.panes[ai].tf
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != ai && s.panes[i].tf != otf {
+                                let osrc = s.panes[i].source
+                                let osym: str = s.panes[i].symbol.clone()
+                                let opid = s.panes[i].id
+                                s.panes[i].tf = otf
+                                s.panes[i].raw_bars = []
+                                s.panes[i].draft_anchor = .None
+                                s.panes[i].vp = chart_core.Viewport.default()
+                                s.panes[i].history_requested = false
+                                s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: opid, source: osrc, symbol: osym.clone(), tf: otf, bars: 200 })
+                            }
+                            i += 1
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        .ToggleSyncCrosshair => s.sync_crosshair = !s.sync_crosshair
+        .ToggleSyncTime => s.sync_time = !s.sync_time
+        .ToggleSyncDateRange => s.sync_date_range = !s.sync_date_range
+        .ToggleSyncDrawings => s.sync_drawings = !s.sync_drawings
+        .ToggleSyncIndicators => {
+            s.sync_indicators = !s.sync_indicators
+            if s.sync_indicators {
+                match active_index(s) {
+                    .Some(ai) => {
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != ai { s.panes[i].indicators = clone_indicator_toggles(s.panes[ai].indicators) }
+                            i += 1
+                        }
+                        s.indicators = clone_indicator_toggles(s.panes[ai].indicators)
+                    }
+                    .None => {}
+                }
+            }
+        }
+        .ToggleMagnetMode => s.magnet_mode = !s.magnet_mode
+        .ToggleDrawingsHidden => s.drawings_hidden = !s.drawings_hidden
+        .IndicatorSearchChanged(q) => s.indicator_search = q
+        .IndicatorCategoryChanged(cat) => s.indicator_category = cat
+        .RemovePaneIndicator { pane_id, idx } => {
+            match pane_index(s, pane_id) {
+                .Some(ti) => {
+                    if s.sync_indicators {
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if idx < s.panes[i].indicators.len() {
+                                s.panes[i].indicators[idx].enabled = false
+                            }
+                            i += 1
+                        }
+                    } else if idx < s.panes[ti].indicators.len() {
+                        s.panes[ti].indicators[idx].enabled = false
+                    }
+                    match active_index(s) {
+                        .Some(ai) => { s.indicators = clone_indicator_toggles(s.panes[ai].indicators) }
+                        .None => {}
+                    }
+                }
+                .None => {}
+            }
+        }
+        .PaperQuickOrder { pane_id, side } => {
+            match pane_index(s, pane_id) {
+                .Some(idx) => {
+                    let price_opt: Option<f64> = if s.panes[idx].raw_bars.len() == 0 { .None } else { match AppState.find_quote(s, s.panes[idx].symbol.clone()) { .Some(q) => if market_core.is_finite_f64(q.last) && q.last > 0.0 { .Some(q.last) } else { .Some(s.panes[idx].raw_bars[s.panes[idx].raw_bars.len() - 1].close) }, .None => .Some(s.panes[idx].raw_bars[s.panes[idx].raw_bars.len() - 1].close) } }
+                    match price_opt {
+                        .Some(price) => {
+                            let qty: f64 = 0.01
+                            let sym: str = s.panes[idx].symbol.clone()
+                            let res: Result<alert_core.PaperOrder, alert_core.PaperError> = try { .Ok(alert_core.PaperAccount.place_market_order(mut s.paper, sym.clone(), side, qty, price, 0)?) } catch { e => .Err(e) }
+                            match res {
+                                .Ok(_) => s.paper_status = if side == alert_core.PaperSide.Buy { "Quick Buy placed" } else { "Quick Sell placed" }
+                                .Err(_) => s.paper_status = "Quick order failed"
+                            }
+                        }
+                        .None => s.paper_status = "No price available"
+                    }
+                }
+                .None => {}
+            }
+        }
+        .ApplyQuickRange(code) => {
+            match active_index(s) {
+                .Some(idx) => {
+                    let (tf, width): (market_core.Timeframe, f32) = match code {
+                        1 => (market_core.Timeframe.M5, 7.0),
+                        2 => (market_core.Timeframe.M15, 5.5),
+                        3 => (market_core.Timeframe.H1, 5.5),
+                        4 => (market_core.Timeframe.H4, 6.0),
+                        5 => (market_core.Timeframe.H4, 4.5),
+                        6 => (market_core.Timeframe.D1, 8.0),
+                        7 => (market_core.Timeframe.D1, 6.0),
+                        8 => (market_core.Timeframe.W1, 7.0),
+                        _ => (market_core.Timeframe.W1, 4.0),
+                    }
+                    let source = s.panes[idx].source
+                    let symbol: str = s.panes[idx].symbol.clone()
+                    let pid = s.panes[idx].id
+                    s.panes[idx].tf = tf
+                    s.panes[idx].vp.bar_width_px = width
+                    s.panes[idx].raw_bars = []
+                    s.panes[idx].draft_anchor = .None
+                    s.panes[idx].history_requested = false
+                    s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: pid, source: source, symbol: symbol.clone(), tf: tf, bars: 200 })
+                    if s.sync_timeframe || s.sync_date_range {
+                        let i: u64 = 0
+                        while i < s.panes.len() {
+                            if i != idx && s.panes[i].kind != bars.ChartKind.Renko {
+                                let osrc = s.panes[i].source
+                                let osym: str = s.panes[i].symbol.clone()
+                                let opid = s.panes[i].id
+                                s.panes[i].tf = tf
+                                s.panes[i].vp.bar_width_px = width
+                                s.panes[i].raw_bars = []
+                                s.panes[i].draft_anchor = .None
+                                s.panes[i].history_requested = false
+                                s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: opid, source: osrc, symbol: osym.clone(), tf: tf, bars: 200 })
+                            }
+                            i += 1
+                        }
+                    }
+                }
+                .None => {}
+            }
+        }
+        .ToggleSidebarTab(tab) => {
+            if s.sidebar_open && s.sidebar_tab == tab { s.sidebar_open = false } else { s.sidebar_open = true; s.sidebar_tab = tab }
         }
         .DismissStatusBanner => s.status_banner = ""
     }
