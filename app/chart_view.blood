@@ -9,7 +9,7 @@ fn key_with_id(prefix: str, id: u64) -> str {
     out
 }
 
-fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plot_h: f32) {
+fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plot_h: f32, is_multi: bool, is_active: bool) {
     let idx: Option<u64> = {
         let i: u64 = 0
         let found: Option<u64> = .None
@@ -36,10 +36,20 @@ fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plo
     let mesh = build_pane_mesh(pane, display_bars, s.indicators, pine_out, plot_w, plot_h)
 
     // OHLCV legend: hovered bar if possible, otherwise the latest bar.
+    // Empty panes show a loading message.
     let legend: str = if display_bars.len() == 0 {
-        "No data"
+        "Loading ${pane.symbol}..."
     } else {
         let chosen: u64 = display_bars.len() - 1
+        if pane.hovered && pane.hover_x >= 0.0 && pane.hover_x <= plot_w {
+            let bf: f64 = chart_core.Viewport.x_to_bar_f64(vp_eff, pane.hover_x, display_bars.len(), plot_w)
+            if bf > 0.0 {
+                let cand: u64 = bf.ceil().to_u64()
+                if cand < display_bars.len() {
+                    chosen = cand
+                }
+            }
+        }
         let b = display_bars[chosen]
         let out: str = pane.symbol.clone()
         out.push("  O:")
@@ -55,18 +65,31 @@ fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plo
         out
     }
 
-    let legend_st = v.style(ui.Style {
-        bg: .Some(ui.Color.srgb(14, 15, 18, 0.8)),
-        color: .Some(ui.Color.srgb(156, 163, 175, 1.0)),
-    })
+    let pane_st: ui.StyleId = if !is_multi {
+        ui.StyleId.none()
+    } else if is_active {
+        v.style(ui.Style { border: .Some(color_blood()), border_w: 1.0 })
+    } else {
+        v.style(ui.Style { border: .Some(color_border()), border_w: 1.0 })
+    }
 
-    v.col(key_with_id("pane-", pane_id), ui.Box { w: .Fill, h: .Fill }) {
+    v.col(key_with_id("pane-", pane_id), ui.Box { style: pane_st, w: .Fill, h: .Fill }) {
         mut v =>
         v.row("pane-top", ui.Box { w: .Fill, h: .Fill }) {
             mut v =>
-            v.col("plot", ui.Box { w: .Fixed { pt: plot_w }, h: .Fixed { pt: plot_h } }) {
+            let plot_bg_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_chart_bg()) })
+            v.stack("plot-stack", ui.Box { style: plot_bg_st, w: .Fixed { pt: plot_w }, h: .Fixed { pt: plot_h } }) {
                 mut v =>
-                v.tris(mesh.tris)
+                v.col("plot", ui.Box { w: .Fixed { pt: plot_w }, h: .Fixed { pt: plot_h } }) {
+                    mut v =>
+                    v.tris(mesh.tris)
+                }
+                let legend_st: ui.StyleId = v.style(ui.Style {
+                    bg: .Some(ui.Color.srgb(12, 16, 18, 0.85)),
+                    color: .Some(color_text_secondary()),
+                    font: font_mono(),
+                    pad: ui.Insets.xy(8.0, 4.0),
+                })
                 v.text("legend", legend, legend_st)
             }
             v.on_input { move ev => match ev.kind {
@@ -85,34 +108,60 @@ fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plo
                 _ => .Pass,
             } }
             v.on_drag { ev => match ev.kind {
-                .End => .Some(AppMsg.ChartPan { pane_id: pane_id, dx: ev.dx, dy: ev.dy, plot_w: plot_w, plot_h: plot_h }),
-                _ => .None,
+                .Start => .Some(AppMsg.ChartDragStart { pane_id: pane_id }),
+                .Move => .Some(AppMsg.ChartDragMove { pane_id: pane_id, dx: ev.dx, dy: ev.dy, plot_w: plot_w, plot_h: plot_h }),
+                .End => .Some(AppMsg.ChartDragEnd { pane_id: pane_id }),
+                .Cancel => .None,
             } }
-            v.col("price-axis", ui.Box { w: .Fixed { pt: 68.0 }, h: .Fixed { pt: plot_h } }) {
+            let scale_line_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_scale_line()) })
+            v.rect("price-axis-sep", ui.Box { style: scale_line_st, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: plot_h } })
+            let axis_bg_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_chart_bg()) })
+            v.stack("price-axis", ui.Box { style: axis_bg_st, w: .Fixed { pt: 72.0 }, h: .Fixed { pt: plot_h } }) {
                 mut v =>
-                let axis_st = v.style(ui.Style { color: .Some(ui.Color.srgb(156, 163, 175, 1.0)) })
-                let live_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(200, 16, 24, 1.0)), color: .Some(ui.Color.srgb(255, 255, 255, 1.0)) })
+                let axis_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_tabular(), pad: ui.Insets { left: 6.0, top: 0.0, right: 4.0, bottom: 0.0, specified: true } })
+                let live_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), font: font_tabular(), pad: ui.Insets.xy(6.0, 2.0) })
+                let ti: u64 = 0
                 for tick in chart_core.compute_price_ticks(vp_eff, plot_h, 8) {
-                    v.text(key_with_id("ptick-", tick.price.to_u64()), tick.label, axis_st)
+                    let off: f32 = if tick.y < 7.0 { 0.0 } else { tick.y - 7.0 }
+                    v.col(key_with_id("ptick-wrap-", ti), ui.Box { w: .Fixed { pt: 72.0 }, h: .Fixed { pt: plot_h } }) {
+                        mut v =>
+                        v.spacer(key_with_id("ptick-spacer-", ti), .Fixed { pt: 1.0 }, .Fixed { pt: off })
+                        v.text(key_with_id("ptick-", ti), tick.label.clone(), axis_st)
+                    }
+                    ti += 1
                 }
                 if display_bars.len() > 0 {
-                    v.text("live-price", market_core.format_price(display_bars[display_bars.len() - 1].close, 2), live_st)
+                    let last_close: f64 = display_bars[display_bars.len() - 1].close
+                    let ly: f32 = price_to_y(vp_eff, last_close, plot_h)
+                    let loff: f32 = if ly < 7.0 { 0.0 } else { ly - 7.0 }
+                    v.col("live-price-wrap", ui.Box { w: .Fixed { pt: 72.0 }, h: .Fixed { pt: plot_h } }) {
+                        mut v =>
+                        v.spacer("live-price-spacer", .Fixed { pt: 1.0 }, .Fixed { pt: loff })
+                        v.text("live-price", market_core.format_price(last_close, 2), live_st)
+                    }
                 }
             }
         }
-        v.row("time-axis", ui.Box { w: .Fixed { pt: plot_w }, h: .Fixed { pt: 24.0 } }) {
+        let time_sep_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_scale_line()) })
+        v.rect("time-axis-sep", ui.Box { style: time_sep_st, w: .Fill, h: .Fixed { pt: 1.0 } })
+        let time_bg_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_chart_bg()) })
+        v.stack("time-axis", ui.Box { style: time_bg_st, w: .Fixed { pt: plot_w }, h: .Fixed { pt: 26.0 } }) {
             mut v =>
-            let axis_st = v.style(ui.Style { color: .Some(ui.Color.srgb(156, 163, 175, 1.0)) })
-            let bold_st = v.style(ui.Style {
-                color: .Some(ui.Color.srgb(230, 230, 230, 1.0)),
-                font: ui.Font { face: ui.FACE_BOLD, ..ui.Font.body() },
-            })
+            let axis_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_caption() })
+            let bold_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_bold() })
+            let ti: u64 = 0
             for tick in chart_core.compute_time_ticks(display_bars, vp_eff, plot_w, pane.tf, 80.0) {
-                if tick.bold {
-                    v.text(key_with_id("ttick-", tick.bar_idx), tick.label, bold_st)
-                } else {
-                    v.text(key_with_id("ttick-", tick.bar_idx), tick.label, axis_st)
+                let off: f32 = if tick.x < 24.0 { 0.0 } else { tick.x - 24.0 }
+                v.row(key_with_id("ttick-wrap-", ti), ui.Box { h: .Fixed { pt: 26.0 }, w: .Fixed { pt: plot_w }, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
+                    mut v =>
+                    v.spacer(key_with_id("ttick-spacer-", ti), .Fixed { pt: off }, .Fixed { pt: 1.0 })
+                    if tick.bold {
+                        v.text(key_with_id("ttick-", ti), tick.label.clone(), bold_st)
+                    } else {
+                        v.text(key_with_id("ttick-", ti), tick.label.clone(), axis_st)
+                    }
                 }
+                ti += 1
             }
         }
     }
@@ -121,11 +170,11 @@ fn draw_pane(s: AppState, mut v: ui.View<AppMsg>, pane_id: u64, plot_w: f32, plo
 fn draw_rect_pane(s: AppState, mut v: ui.View<AppMsg>, rects: [chart_core.PaneRect], idx: u64) {
     if idx >= rects.len() { return }
     let r = rects[idx]
-    draw_pane(s, mut v, r.pane_id, r.w - 68.0, r.h - 24.0)
+    draw_pane(s, mut v, r.pane_id, r.w - 73.0, r.h - 27.0, rects.len() > 1, r.pane_id == s.active_pane)
 }
 
 pub fn draw_chart_grid(s: AppState, mut v: ui.View<AppMsg>, area_w: f32, area_h: f32) {
-    let rects: Vec<chart_core.PaneRect> = chart_core.layout_panes(s.grid_mode, area_w, area_h, 4.0)
+    let rects: Vec<chart_core.PaneRect> = chart_core.layout_panes(s.grid_mode, area_w, area_h, 1.0)
     match s.grid_mode {
         .Single => {
             v.col("grid", ui.Box { w: .Fill, h: .Fill }) {

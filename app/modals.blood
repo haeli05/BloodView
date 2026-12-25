@@ -1,9 +1,32 @@
 namespace bloodview
 
 priv fn md_key(prefix: str, idx: u64) -> str {
-    let k = "$prefix-"
+    let k = "$prefix-".clone()
     std.text.push_u64(mut k, idx)
     k
+}
+
+fn panel_style_id(mut v: ui.View<AppMsg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(color_floating()),
+        border: .Some(color_border()),
+        border_w: 1.0,
+        radius: 12.0,
+        shadow_blur: 24.0,
+        shadow_dy: 8.0,
+        shadow_alpha: 0.45,
+    })
+}
+
+fn draw_modal_header(mut v: ui.View<AppMsg>, key_prefix: str, title: str) {
+    v.row("${key_prefix}-header", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
+        mut v =>
+        let title_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_bold() })
+        v.text("${key_prefix}-title", title, title_st)
+        v.spacer("${key_prefix}-header-spacer", .Fill, .Fixed { pt: 1.0 })
+        let close_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 6.0, font: font_bold(), pad: ui.Insets.xy(6.0, 0.0) })
+        v.button_styled("${key_prefix}-close", "×", close_st, AppMsg.CloseModal)
+    }
 }
 
 /// Centered modal overlay for SymbolPicker, TradingViewSettings and Indicators.
@@ -11,94 +34,176 @@ pub fn draw_modal_overlay(s: AppState, mut v: ui.View<AppMsg>) {
     match s.modal {
         .None => return,
         .SymbolPicker => {
-            let backdrop_id = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0, 0, 0, 0.56)) })
-            v.stack("modal-overlay", ui.Box { style: backdrop_id, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-                v.col("modal-center", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-                    v.spacer("modal-top", ui.Sizing.Fill, ui.Sizing.Fill)
-                    v.row("modal-row", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug }) { mut v =>
-                        v.spacer("modal-left", ui.Sizing.Fill, ui.Sizing.Fixed { pt: 0.0 })
-                        let panel_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(28, 28, 30, 1.0)), radius: 10.0 })
-                        v.col("modal-panel", ui.Box { style: panel_id, w: ui.Sizing.Fixed { pt: 480.0 }, h: ui.Sizing.Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-                            let normal_st = v.style(ui.Style { bg: .None })
-                            let field_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(15, 15, 16, 1.0)) })
-                            let field_st = ui.FieldSpec { style: field_id }
+            let backdrop_id = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color_scrim()) })
+            v.stack("modal-overlay", ui.Box { style: backdrop_id, w: .Fill, h: .Fill }) {
+                mut v =>
+                v.col("modal-center", ui.Box { w: .Fill, h: .Fill }) {
+                    mut v =>
+                    v.spacer("modal-top", .Fill, .Fill)
+                    v.row("modal-row", ui.Box { w: .Fill, h: .Hug }) {
+                        mut v =>
+                        v.spacer("modal-left", .Fill, .Fixed { pt: 0.0 })
+                        let panel_id: ui.StyleId = panel_style_id(mut v)
+                        v.col("modal-panel", ui.Box { style: panel_id, w: .Fixed { pt: 520.0 }, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) {
+                            mut v =>
                             v.key(.Escape, ui.Mods {}, AppMsg.CloseModal)
-                            v.text("symbol-title", "Select Symbol", ui.StyleId.none())
-                            v.field("symbol-search", "Search", s.search_query, field_st, { move q => AppMsg.SearchQueryChanged(q) })
-                            v.button_styled("symbol-search-btn", "Search", normal_st, AppMsg.SubmitSearch)
-                            let idx: u64 = 0
-                            while idx < s.search_results.len() {
-                                let listing = s.search_results[idx]
-                                v.button_styled(md_key("symbol-result", idx), listing.tv_qualified(), normal_st, AppMsg.SelectSymbol { symbol: listing.tv_qualified(), source: listing.source })
-                                idx += 1
+                            draw_modal_header(mut v, "symbol", "Select Symbol")
+                            let field_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_field()), border: .Some(color_border()), border_w: 1.0, radius: 6.0, color: .Some(color_text_primary()), font: font_body() })
+                            let btn_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                            let primary_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), hover_bg: .Some(color_blood_hover()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                            v.row("symbol-search-row", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                                mut v =>
+                                v.field("symbol-search", "Search", s.search_query, ui.FieldSpec { style: field_id }, { move q => AppMsg.SearchQueryChanged(q) })
+                                v.button_styled("symbol-search-btn", "Search", primary_st, AppMsg.SubmitSearch)
                             }
-                            v.text("symbol-favorites", "Favorites (watchlist)", ui.StyleId.none())
-                            let w: u64 = 0
-                            while w < s.watchlist.len() {
-                                let sym = s.watchlist[w].clone()
-                                v.button_styled(md_key("symbol-fav", w), sym.clone(), normal_st, AppMsg.WatchlistSelect(sym))
-                                w += 1
+                            v.scroll("symbol-results-scroll", ui.Box { w: .Fill, h: .Fixed { pt: 240.0 } }) {
+                                mut v =>
+                                let idx: u64 = 0
+                                while idx < s.search_results.len() {
+                                    let listing = s.search_results[idx]
+                                    let badge: str = match listing.source {
+                                        .Binance => "BINANCE",
+                                        .Yahoo => "YAHOO",
+                                        _ => "TV",
+                                    }
+                                    v.button_box(md_key("symbol-result", idx), "${badge} · ${listing.tv_qualified()}", .Fill, .Fixed { pt: 34.0 }, btn_st, AppMsg.SelectSymbol { symbol: listing.tv_qualified(), source: listing.source })
+                                    idx += 1
+                                }
+                                let fav_head_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_bold() })
+                                v.text("symbol-favorites", "Favorites (watchlist)", fav_head_st)
+                                let wi: u64 = 0
+                                while wi < s.watchlist.len() {
+                                    let sym: str = s.watchlist[wi].clone()
+                                    v.button_box(md_key("symbol-fav", wi), sym.clone(), .Fill, .Fixed { pt: 34.0 }, btn_st, AppMsg.WatchlistSelect(sym.clone()))
+                                    wi += 1
+                                }
                             }
-                            v.button_styled("symbol-close", "Close", normal_st, AppMsg.CloseModal)
                         }
-                        v.spacer("modal-right", ui.Sizing.Fill, ui.Sizing.Fixed { pt: 0.0 })
+                        v.spacer("modal-right", .Fill, .Fixed { pt: 0.0 })
                     }
-                    v.spacer("modal-bottom", ui.Sizing.Fill, ui.Sizing.Fill)
+                    v.spacer("modal-bottom", .Fill, .Fill)
                 }
             }
         }
         .TradingViewSettings => {
-            let backdrop_id = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0, 0, 0, 0.56)) })
-            v.stack("modal-overlay", ui.Box { style: backdrop_id, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-                v.col("modal-center", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-                    v.spacer("modal-top", ui.Sizing.Fill, ui.Sizing.Fill)
-                    v.row("modal-row", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug }) { mut v =>
-                        v.spacer("modal-left", ui.Sizing.Fill, ui.Sizing.Fixed { pt: 0.0 })
-                        let panel_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(28, 28, 30, 1.0)), radius: 10.0 })
-                        v.col("modal-panel", ui.Box { style: panel_id, w: ui.Sizing.Fixed { pt: 480.0 }, h: ui.Sizing.Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-                            let normal_st = v.style(ui.Style { bg: .None })
-                            let field_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(15, 15, 16, 1.0)) })
-                            let field_st = ui.FieldSpec { style: field_id }
+            let backdrop_id = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color_scrim()) })
+            v.stack("modal-overlay", ui.Box { style: backdrop_id, w: .Fill, h: .Fill }) {
+                mut v =>
+                v.col("modal-center", ui.Box { w: .Fill, h: .Fill }) {
+                    mut v =>
+                    v.spacer("modal-top", .Fill, .Fill)
+                    v.row("modal-row", ui.Box { w: .Fill, h: .Hug }) {
+                        mut v =>
+                        v.spacer("modal-left", .Fill, .Fixed { pt: 0.0 })
+                        let panel_id: ui.StyleId = panel_style_id(mut v)
+                        v.col("modal-panel", ui.Box { style: panel_id, w: .Fixed { pt: 540.0 }, h: .Hug, gap: 8.0, pad: ui.Insets.all(20.0) }) {
+                            mut v =>
                             v.key(.Escape, ui.Mods {}, AppMsg.CloseModal)
-                            v.text("tv-title", "TradingView Settings", ui.StyleId.none())
-                            v.field("tv-sessionid", "Session ID", s.tv_session_input, field_st, { move q => AppMsg.TvSessionIdChanged(q) })
-                            v.field("tv-session-sign", "Session sign", s.tv_sign_input, field_st, { move q => AppMsg.TvSessionSignChanged(q) })
-                            v.field("tv-auth-token", "Auth token", s.tv_token_input, field_st, { move q => AppMsg.TvAuthTokenChanged(q) })
-                            v.button_styled("tv-connect", "Connect & Test", normal_st, AppMsg.TvConnectAndTest)
-                            v.button_styled("tv-save", "Save to keychain", normal_st, AppMsg.TvSaveKeychain)
-                            v.button_styled("tv-clear", "Clear credentials", normal_st, AppMsg.TvClearCredentials)
-                            v.button_styled("tv-close", "Close", normal_st, AppMsg.CloseModal)
+                            draw_modal_header(mut v, "tv", "TradingView Login")
+                            let normal_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                            let primary_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), hover_bg: .Some(color_blood_hover()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(12.0, 0.0) })
+                            let active_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                            let field_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_field()), border: .Some(color_border()), border_w: 1.0, radius: 6.0, color: .Some(color_text_primary()), font: font_body() })
+                            let body_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_small() })
+                            // Live connection status pill.
+                            let (pill_label, pill_col): (str, ui.Color) = match s.connection {
+                                .ConnectedPro { username, plan } => {
+                                    if username.is_empty() {
+                                        ("Connected Pro", color_up())
+                                    } else {
+                                        ("Connected Pro · @${username}", color_up())
+                                    }
+                                }
+                                .ConnectedFree => ("Connected Free", color_up()),
+                                .Connecting => ("Connecting...", color_text_secondary()),
+                                .Error { message } => ("Auth Error", color_blood_hover()),
+                                .Disconnected => ("Free Feeds", color_text_secondary()),
+                            }
+                            let pill_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), color: .Some(pill_col), radius: 999.0, font: font_small(), pad: ui.Insets.xy(10.0, 0.0) })
+                            v.text("tv-status-pill", pill_label.clone(), pill_st)
+                            v.text("tv-step1", "1. Sign in at tradingview.com in your browser, then paste your session cookie or auth token below.", body_st)
+                            v.button_styled("tv-open-browser", "Open TradingView.com in Browser", normal_st, AppMsg.TvOpenBrowser)
+                            v.text("tv-cloudflare-note", "If TradingView shows a Cloudflare / Turnstile check, complete it in the browser — BloodView does not bypass it.", body_st)
+                            v.row("tv-mode-row", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                                mut v =>
+                                v.button_styled("tv-mode-cookies", "Session Cookies", if s.tv_auth_mode == TvAuthMode.Cookies { active_st } else { normal_st }, AppMsg.TvSelectAuthMode(TvAuthMode.Cookies))
+                                v.button_styled("tv-mode-token", "Auth Token", if s.tv_auth_mode == TvAuthMode.AuthToken { active_st } else { normal_st }, AppMsg.TvSelectAuthMode(TvAuthMode.AuthToken))
+                            }
+                            let qp_card_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), border: .Some(color_border()), border_w: 1.0, radius: 8.0 })
+                            v.col("tv-quickpaste-card", ui.Box { style: qp_card_st, w: .Fill, gap: 6.0, pad: ui.Insets.all(10.0) }) {
+                                mut v =>
+                                v.text("tv-quickpaste-label", "Quick paste: paste a Cookie header, curl command, or auth_token snippet", body_st)
+                                v.field("tv-quick-paste", "Paste cookie or token", s.tv_quick_paste, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvQuickPasteChanged(q) })
+                                v.button_styled("tv-extract", "Extract", primary_st, AppMsg.TvApplyQuickPaste)
+                            }
+                            if !s.tv_session_input.is_empty() {
+                                v.text("tv-saved-sessionid", "Saved sessionid: ${tradingview.mask_secret(s.tv_session_input.clone())}", body_st)
+                            }
+                            if !s.tv_sign_input.is_empty() {
+                                v.text("tv-saved-sign", "Saved sessionid_sign: ${tradingview.mask_secret(s.tv_sign_input.clone())}", body_st)
+                            }
+                            if !s.tv_token_input.is_empty() {
+                                v.text("tv-saved-token", "Saved auth_token: ${tradingview.mask_secret(s.tv_token_input.clone())}", body_st)
+                            }
+                            match s.tv_auth_mode {
+                                .Cookies => {
+                                    v.field("tv-sessionid", "Session ID", s.tv_session_input, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvSessionIdChanged(q) })
+                                    v.field("tv-session-sign", "Session sign", s.tv_sign_input, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvSessionSignChanged(q) })
+                                    v.text("tv-cookie-guide", "Find these in DevTools: tradingview.com -> F12 -> Application -> Cookies -> copy sessionid and sessionid_sign.", body_st)
+                                }
+                                .AuthToken => {
+                                    v.field("tv-auth-token", "Auth token", s.tv_token_input, ui.FieldSpec { style: field_id }, { move q => AppMsg.TvAuthTokenChanged(q) })
+                                    v.text("tv-token-note", "Use this if you have a direct auth_token. If TradingView shows a Cloudflare/Turnstile challenge, complete it in the browser first — we never bypass it.", body_st)
+                                }
+                            }
+                            if !s.tv_status_detail.is_empty() {
+                                let detail_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_small() })
+                                v.text("tv-status-detail", s.tv_status_detail.clone(), detail_st)
+                            }
+                            v.row("tv-actions", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                                mut v =>
+                                v.button_styled("tv-connect", "Sign In & Save", primary_st, AppMsg.TvConnectAndTest)
+                                if has_tv_login(s) {
+                                    v.button_styled("tv-use-active", "Use TV on Active Chart", normal_st, AppMsg.TvUseForActiveChart)
+                                }
+                                v.button_styled("tv-clear", "Sign Out (Free Feeds)", normal_st, AppMsg.TvClearCredentials)
+                                v.button_styled("tv-done", "Done", normal_st, AppMsg.CloseModal)
+                            }
                         }
-                        v.spacer("modal-right", ui.Sizing.Fill, ui.Sizing.Fixed { pt: 0.0 })
+                        v.spacer("modal-right", .Fill, .Fixed { pt: 0.0 })
                     }
-                    v.spacer("modal-bottom", ui.Sizing.Fill, ui.Sizing.Fill)
+                    v.spacer("modal-bottom", .Fill, .Fill)
                 }
             }
         }
         .Indicators => {
-            let backdrop_id = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0, 0, 0, 0.56)) })
-            v.stack("modal-overlay", ui.Box { style: backdrop_id, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-                v.col("modal-center", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
-                    v.spacer("modal-top", ui.Sizing.Fill, ui.Sizing.Fill)
-                    v.row("modal-row", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Hug }) { mut v =>
-                        v.spacer("modal-left", ui.Sizing.Fill, ui.Sizing.Fixed { pt: 0.0 })
-                        let panel_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(28, 28, 30, 1.0)), radius: 10.0 })
-                        v.col("modal-panel", ui.Box { style: panel_id, w: ui.Sizing.Fixed { pt: 480.0 }, h: ui.Sizing.Hug, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-                            let normal_st = v.style(ui.Style { bg: .None })
+            let backdrop_id = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(color_scrim()) })
+            v.stack("modal-overlay", ui.Box { style: backdrop_id, w: .Fill, h: .Fill }) {
+                mut v =>
+                v.col("modal-center", ui.Box { w: .Fill, h: .Fill }) {
+                    mut v =>
+                    v.spacer("modal-top", .Fill, .Fill)
+                    v.row("modal-row", ui.Box { w: .Fill, h: .Hug }) {
+                        mut v =>
+                        v.spacer("modal-left", .Fill, .Fixed { pt: 0.0 })
+                        let panel_id: ui.StyleId = panel_style_id(mut v)
+                        v.col("modal-panel", ui.Box { style: panel_id, w: .Fixed { pt: 440.0 }, h: .Hug, gap: 6.0, pad: ui.Insets.all(20.0) }) {
+                            mut v =>
                             v.key(.Escape, ui.Mods {}, AppMsg.CloseModal)
-                            v.text("ind-title", "Indicators", ui.StyleId.none())
+                            draw_modal_header(mut v, "ind", "Indicators")
+                            let idle_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                            let active_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
                             let idx: u64 = 0
                             while idx < s.indicators.len() {
                                 let ind = s.indicators[idx]
-                                let prefix = if ind.enabled { "[x] " } else { "[ ] " }
-                                v.button_styled(md_key("ind-toggle", idx), "${prefix}${ind.name}", normal_st, AppMsg.ToggleIndicator(idx))
+                                let prefix: str = if ind.enabled { "[x] " } else { "[ ] " }
+                                v.button_box(md_key("ind-toggle", idx), "${prefix}${ind.name.clone()}", .Fill, .Fixed { pt: 36.0 }, if ind.enabled { active_st } else { idle_st }, AppMsg.ToggleIndicator(idx))
                                 idx += 1
                             }
-                            v.button_styled("ind-close", "Close", normal_st, AppMsg.CloseModal)
                         }
-                        v.spacer("modal-right", ui.Sizing.Fill, ui.Sizing.Fixed { pt: 0.0 })
+                        v.spacer("modal-right", .Fill, .Fixed { pt: 0.0 })
                     }
-                    v.spacer("modal-bottom", ui.Sizing.Fill, ui.Sizing.Fill)
+                    v.spacer("modal-bottom", .Fill, .Fill)
                 }
             }
         }

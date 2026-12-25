@@ -1,72 +1,102 @@
 namespace bloodview
 
-/// 44pt Obsidian dark toolbar: BV logo pill, symbol picker button, timeframe pills,
-/// chart-kind / log / grid controls, Indicators, Pine, data-source pills, TV
-/// subscription status badge and sidebar toggle.
+// 44pt flat toolbar, placed below the 40pt tab strip.
+
 pub fn draw_toolbar(s: AppState, mut v: ui.View<AppMsg>) {
-    let active_symbol: str = ""
-    let active_tf: market_core.Timeframe = .M15
-    let active_kind: bars.ChartKind = .Candles
-    let active_source: market_core.DataSource = .TradingView
-    let active_log: bool = false
-    let found: bool = false
-    let i: u64 = 0
-    while i < s.panes.len() {
-        if s.panes[i].id == s.active_pane {
-            active_symbol = s.panes[i].symbol.clone()
-            active_tf = s.panes[i].tf
-            active_kind = s.panes[i].kind
-            active_source = s.panes[i].source
-            active_log = s.panes[i].vp.log_scale
-            found = true
-            break
+    let ai_opt: Option<u64> = match pane_index(s, s.active_pane) {
+        .Some(i) => .Some(i),
+        .None => if s.panes.len() == 0 { .None } else { .Some(0) },
+    }
+    let (active_symbol, active_source, is_log) = match ai_opt {
+        .Some(idx) => (s.panes[idx].symbol.clone(), s.panes[idx].source, s.panes[idx].vp.log_scale),
+        .None => ("", market_core.DataSource.TradingView, false),
+    }
+    let tv_btn_msg: AppMsg = if has_tv_login(s) {
+        AppMsg.SetDataSource(market_core.DataSource.TradingView)
+    } else {
+        AppMsg.OpenModal(ActiveModal.TradingViewSettings)
+    }
+    let tv_hint: bool = !has_tv_login(s)
+    let _ = tv_hint
+    let bar_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_chrome()) })
+    v.row("toolbar", ui.Box {
+        style: bar_id,
+        h: .Fixed { pt: 44.0 },
+        w: .Fill,
+        gap: 4.0,
+        pad: ui.Insets.xy(10.0, 0.0),
+        align: ui.Align.Center,
+    }) {
+        mut v =>
+        let active_btn: ui.StyleId = v.style(ui.Style {
+            bg: .Some(color_surface_selected()),
+            hover_bg: .Some(color_surface_selected()),
+            pressed_bg: .Some(color_surface_selected()),
+            color: .Some(color_text_primary()),
+            radius: 6.0,
+            font: font_body(),
+            pad: ui.Insets.xy(8.0, 0.0),
+        })
+        let idle_btn: ui.StyleId = v.style(ui.Style {
+            color: .Some(color_text_secondary()),
+            hover_bg: .Some(color_surface()),
+            pressed_bg: .Some(color_surface()),
+            radius: 6.0,
+            font: font_body(),
+            pad: ui.Insets.xy(8.0, 0.0),
+        })
+        let brand_st: ui.StyleId = v.style(ui.Style {
+            bg: .Some(color_blood()),
+            hover_bg: .Some(color_blood_hover()),
+            pressed_bg: .Some(color_blood()),
+            color: .Some(color_text_primary()),
+            radius: 6.0,
+            font: font_bold(),
+            pad: ui.Insets.xy(0.0, 0.0),
+        })
+        let hl_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_border()) })
+        v.button_box("brand", "BV", .Fixed { pt: 26.0 }, .Fixed { pt: 26.0 }, brand_st, AppMsg.Noop)
+        v.rect("tb-hl-1", ui.Box { style: hl_id, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 } })
+        v.button_styled("symbol-btn", "${short_symbol(active_symbol)} · ${active_source.label()}", idle_btn, AppMsg.OpenModal(ActiveModal.SymbolPicker))
+        v.rect("tb-hl-2", ui.Box { style: hl_id, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 } })
+        v.button_styled("tf-1m", "1m", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M1))
+        v.button_styled("tf-5m", "5m", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M5, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M5))
+        v.button_styled("tf-15m", "15m", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.M15, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.M15))
+        v.button_styled("tf-1h", "1H", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.H1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.H1))
+        v.button_styled("tf-4h", "4H", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.H4, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.H4))
+        v.button_styled("tf-1d", "1D", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.D1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.D1))
+        v.button_styled("tf-1w", "1W", if s.panes.len() > 0 && match ai_opt { .Some(idx) => s.panes[idx].tf == market_core.Timeframe.W1, .None => false } { active_btn } else { idle_btn }, AppMsg.SetTimeframe(market_core.Timeframe.W1))
+        v.rect("tb-hl-3", ui.Box { style: hl_id, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 18.0 } })
+        let kind_label: str = match ai_opt {
+            .Some(idx) => s.panes[idx].kind.label(),
+            .None => "Candles",
         }
-        i += 1
-    }
-    if !found && s.panes.len() > 0 {
-        active_symbol = s.panes[0].symbol.clone()
-        active_tf = s.panes[0].tf
-        active_kind = s.panes[0].kind
-        active_source = s.panes[0].source
-        active_log = s.panes[0].vp.log_scale
-    }
-
-    let (tv_label, tv_kind) = match s.connection {
-        .Disconnected => ("TV: Disconnected", 0u64),
-        .Connecting => ("TV: Connecting", 0u64),
-        .ConnectedPro => ("TV: Connected (Pro)", 1u64),
-        .ConnectedFree => ("TV: Connected (Free)", 1u64),
-        .Error { .. } => ("TV: Error", 2u64),
-    }
-
-    let bar_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(15, 15, 16, 1.0)) })
-    v.row("toolbar", ui.Box { style: bar_id, h: ui.Sizing.Fixed { pt: 44.0 }, gap: 4.0, pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
-        let normal_st = v.style(ui.Style { bg: .None })
-        let active_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(200, 16, 24, 1.0)) })
-        let pill_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(200, 16, 24, 1.0)), radius: 10.0, font: ui.Font.sized(13.0, ui.FACE_BOLD) })
-        let green_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(34, 160, 80, 1.0)) })
-        let red_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(200, 16, 24, 1.0)) })
-        let tv_st = if tv_kind == 1 { green_st } else if tv_kind == 2 { red_st } else { normal_st }
-        v.button_styled("bv-logo", "BV", pill_st, AppMsg.Noop)
-        let sym_label = if active_symbol != "" { active_symbol } else { "Symbol" }
-        v.button_styled("symbol-btn", sym_label, normal_st, AppMsg.OpenModal(.SymbolPicker))
-        v.button_styled("tf-1m", "1m", if active_tf == .M1 { active_st } else { normal_st }, AppMsg.SetTimeframe(market_core.Timeframe.M1))
-        v.button_styled("tf-5m", "5m", if active_tf == .M5 { active_st } else { normal_st }, AppMsg.SetTimeframe(market_core.Timeframe.M5))
-        v.button_styled("tf-15m", "15m", if active_tf == .M15 { active_st } else { normal_st }, AppMsg.SetTimeframe(market_core.Timeframe.M15))
-        v.button_styled("tf-1h", "1H", if active_tf == .H1 { active_st } else { normal_st }, AppMsg.SetTimeframe(market_core.Timeframe.H1))
-        v.button_styled("tf-4h", "4H", if active_tf == .H4 { active_st } else { normal_st }, AppMsg.SetTimeframe(market_core.Timeframe.H4))
-        v.button_styled("tf-1d", "1D", if active_tf == .D1 { active_st } else { normal_st }, AppMsg.SetTimeframe(market_core.Timeframe.D1))
-        v.button_styled("tf-1w", "1W", if active_tf == .W1 { active_st } else { normal_st }, AppMsg.SetTimeframe(market_core.Timeframe.W1))
-        v.button_styled("chart-kind", active_kind.label(), normal_st, AppMsg.CycleChartKind)
-        v.button_styled("log-scale", "Log", if active_log { active_st } else { normal_st }, AppMsg.ToggleLogScale)
-        v.button_styled("grid-mode", "Grid: ${s.grid_mode.label()}", normal_st, AppMsg.CycleGridMode)
-        v.button_styled("indicators", "Indicators", normal_st, AppMsg.OpenModal(.Indicators))
-        v.button_styled("pine", "Pine", normal_st, AppMsg.TogglePineDrawer)
-        v.button_styled("ds-tv", "TV", if active_source == .TradingView { active_st } else { normal_st }, AppMsg.SetDataSource(market_core.DataSource.TradingView))
-        v.button_styled("ds-binance", "Binance", if active_source == .Binance { active_st } else { normal_st }, AppMsg.SetDataSource(market_core.DataSource.Binance))
-        v.button_styled("ds-yahoo", "Yahoo", if active_source == .Yahoo { active_st } else { normal_st }, AppMsg.SetDataSource(market_core.DataSource.Yahoo))
-        v.spacer("toolbar-spacer", ui.Sizing.Fill, ui.Sizing.Fixed { pt: 0.0 })
-        v.button_styled("tv-status", tv_label, tv_st, AppMsg.OpenModal(.TradingViewSettings))
-        v.button_styled("sidebar-toggle", "Sidebar", normal_st, AppMsg.ToggleSidebar)
+        v.button_styled("kind-btn", kind_label.clone(), idle_btn, AppMsg.CycleChartKind)
+        v.button_styled("indicators-btn", "Indicators", idle_btn, AppMsg.OpenModal(ActiveModal.Indicators))
+        v.button_styled("log-btn", "Log", if is_log { active_btn } else { idle_btn }, AppMsg.ToggleLogScale)
+        v.spacer("tb-spacer", .Fill, .Fixed { pt: 1.0 })
+        // Segmented data-source control.
+        let ds_track_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), border: .Some(color_border()), border_w: 1.0, radius: 7.0 })
+        v.row("ds-segment", ui.Box {
+            style: ds_track_st,
+            gap: 2.0,
+            pad: ui.Insets.all(2.0),
+        }) {
+            mut v =>
+            let seg_active: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 5.0, font: font_body(), pad: ui.Insets.xy(8.0, 0.0) })
+            let seg_idle: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 5.0, font: font_body(), pad: ui.Insets.xy(8.0, 0.0) })
+            v.button_styled("ds-binance", "Binance", if active_source == market_core.DataSource.Binance { seg_active } else { seg_idle }, AppMsg.SetDataSource(market_core.DataSource.Binance))
+            v.button_styled("ds-yahoo", "Yahoo", if active_source == market_core.DataSource.Yahoo { seg_active } else { seg_idle }, AppMsg.SetDataSource(market_core.DataSource.Yahoo))
+            v.button_styled("ds-tv", "TV", if active_source == market_core.DataSource.TradingView { seg_active } else { seg_idle }, tv_btn_msg.clone())
+        }
+        let grid_label: str = match s.grid_mode {
+            .Single => "1x1",
+            .SplitV => "1x2",
+            .SplitH => "2x1",
+            .Quad => "2x2",
+        }
+        v.button_styled("grid-btn", grid_label.clone(), idle_btn, AppMsg.CycleGridMode)
+        v.button_styled("pine-btn", "Pine", if s.pine_open { active_btn } else { idle_btn }, AppMsg.TogglePineDrawer)
+        v.button_styled("sidebar-btn", "Watchlist", if s.sidebar_open { active_btn } else { idle_btn }, AppMsg.ToggleSidebar)
     }
 }

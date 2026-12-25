@@ -1,0 +1,76 @@
+namespace bloodview
+
+// DegenView-style New Tab starter page (shown when s.is_empty_page).
+
+fn tile_row_key(prefix: str, idx: u64) -> str {
+    let out: str = prefix.clone()
+    std.text.push_u64(mut out, idx)
+    out
+}
+
+pub fn draw_new_tab(s: AppState, mut v: ui.View<AppMsg>) {
+    let bg_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_chrome()) })
+    v.col("new-tab", ui.Box {
+        style: bg_id,
+        w: .Fill,
+        h: .Fill,
+        pad: ui.Insets.xy(36.0, 28.0),
+    }) {
+        mut v =>
+        v.row("new-tab-center", ui.Box { w: .Fill, h: .Fill, justify: ui.Justify.Center }) {
+            mut v =>
+            v.scroll("new-tab-scroll", ui.Box { w: .Fill, h: .Fill, max_w: 960.0, gap: 14.0 }) {
+                mut v =>
+                let badge_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), radius: 8.0, font: font_bold(), pad: ui.Insets.xy(10.0, 4.0) })
+                v.text("new-tab-badge", "BV", badge_st)
+                let title_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_title() })
+                v.text("new-tab-title", "BloodView", title_st)
+                let sub_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_body() })
+                v.text("new-tab-sub", "Charts, alerts and paper trading for crypto and stocks.", sub_st)
+                let search_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), hover_bg: .Some(color_surface_selected()), border: .Some(color_border()), border_w: 1.0, radius: 8.0, color: .Some(color_text_secondary()), font: font_body(), pad: ui.Insets.xy(14.0, 0.0) })
+                v.button_box("new-tab-search", "Search symbols, crypto, stocks, ETFs... (⌘K)", .Fill, .Fixed { pt: 44.0 }, search_st, AppMsg.OpenModal(ActiveModal.SymbolPicker))
+                let head_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_bold() })
+                v.text("new-tab-crypto-head", "Crypto", head_st)
+                let crypto: [str; 10] = ["BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "DOT", "LINK"]
+                let r: u64 = 0
+                while r < 2 {
+                    v.row(tile_row_key("new-tab-crypto-row-", r), ui.Box { w: .Fill, gap: 8.0 }) {
+                        mut v =>
+                        let c: u64 = 0
+                        while c < 5 {
+                            let idx: u64 = r * 5 + c
+                            let sym: str = "BINANCE:"
+                            sym.push(crypto[idx].clone())
+                            sym.push("USDT")
+                            let tile_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), hover_bg: .Some(color_surface_selected()), border: .Some(color_border()), border_w: 1.0, radius: 8.0, color: .Some(color_text_primary()), font: font_bold(), pad: ui.Insets.xy(10.0, 0.0) })
+                            v.button_box(tile_row_key("new-tab-crypto-", idx), crypto[idx].clone(), .Fill, .Fixed { pt: 48.0 }, tile_st, AppMsg.SelectSymbol { symbol: sym.clone(), source: market_core.DataSource.Binance })
+                            c += 1
+                        }
+                    }
+                    r += 1
+                }
+                draw_h_hairline(mut v, "new-tab-sep")
+                v.text("new-tab-stocks-head", "Stocks & ETFs", head_st)
+                let stocks: [str; 10] = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "SPY", "QQQ", "AMD"]
+                let r2: u64 = 0
+                while r2 < 2 {
+                    v.row(tile_row_key("new-tab-stock-row-", r2), ui.Box { w: .Fill, gap: 8.0 }) {
+                        mut v =>
+                        let c2: u64 = 0
+                        while c2 < 5 {
+                            let idx2: u64 = r2 * 5 + c2
+                            let sym2: str = "YAHOO:"
+                            sym2.push(stocks[idx2].clone())
+                            let tile_st2: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), hover_bg: .Some(color_surface_selected()), border: .Some(color_border()), border_w: 1.0, radius: 8.0, color: .Some(color_text_primary()), font: font_bold(), pad: ui.Insets.xy(10.0, 0.0) })
+                            v.button_box(tile_row_key("new-tab-stock-", idx2), stocks[idx2].clone(), .Fill, .Fixed { pt: 48.0 }, tile_st2, AppMsg.SelectSymbol { symbol: sym2.clone(), source: market_core.DataSource.Yahoo })
+                            c2 += 1
+                        }
+                    }
+                    r2 += 1
+                }
+                let footer_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_small(), pad: ui.Insets.xy(10.0, 0.0) })
+                v.button_styled("new-tab-tv-footer", "Have a TradingView subscription? Sign in", footer_st, AppMsg.OpenModal(ActiveModal.TradingViewSettings))
+            }
+        }
+    }
+}

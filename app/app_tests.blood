@@ -91,3 +91,56 @@ test "app dispatches Cmd+K via Scene.input_with" {
     w.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, test_draw, test_on)
     assert s.modal == .SymbolPicker
 }
+
+test "app renders New Tab page" {
+    let s = AppState.initial()
+    s.is_empty_page = true
+    let empty_panes: Vec<ChartPane> = []
+    s.panes = empty_panes
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders TradingView modal with session and status detail" {
+    let s = AppState.initial()
+    s.modal = .TradingViewSettings
+    s.tv_session_input = "sess123"
+    s.tv_sign_input = "sign456"
+    s.tv_status_detail = "Connected"
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders with sidebar closed" {
+    let s = AppState.initial()
+    s.sidebar_open = false
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app renders PineDrawer with error output" {
+    let s = AppState.initial()
+    s.pine_open = true
+    s.pine_output = .Some(indicators.PineOutput { title: "", overlay: false, plots: [], errors: ["bad pine"] })
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+}
+
+test "app dispatches Cmd+T via Scene.input_with" {
+    let s = AppState.initial()
+    let w = ui.Scene.open<AppMsg>(64, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, test_draw)
+    w.input_with(mut s, .Key { key: .Char { ch: 't' }, mods: ui.Mods { cmd: true } }, test_draw, test_on)
+    assert s.tabs.len() == 3
+    assert s.is_empty_page == true
+}

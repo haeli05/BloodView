@@ -178,10 +178,10 @@ pub fn build_pane_mesh(pane: ChartPane, display_bars: [market_core.Kline], indic
     if pane.vp.auto_scale {
         chart_core.Viewport.fit_y(mut vp_eff, display_bars, plot_w)
     }
-    let bg = ui.Color.srgb(14, 15, 18, 1.0)
-    let grid_c = ui.Color.srgb(28, 31, 38, 1.0)
-    let bull_c = ui.Color.srgb(38, 166, 154, 1.0)
-    let bear_c = ui.Color.srgb(239, 83, 80, 1.0)
+    let bg = ui.Color.srgb(12, 16, 18, 1.0)
+    let grid_c = ui.Color.srgb(57, 68, 73, 1.0)
+    let bull_c = ui.Color.srgb(8, 153, 129, 1.0)
+    let bear_c = ui.Color.srgb(242, 54, 69, 1.0)
     let crimson_c = ui.Color.srgb(200, 16, 24, 1.0)
     let gray_c = ui.Color.srgb(156, 163, 175, 1.0)
     mesh.add_rect( 0.0, 0.0, plot_w, plot_h, bg)

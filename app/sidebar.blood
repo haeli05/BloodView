@@ -1,90 +1,215 @@
 namespace bloodview
 
-priv fn sb_key(prefix: str, idx: u64) -> str {
-    let k = "$prefix-"
-    std.text.push_u64(mut k, idx)
-    k
+// 44pt left tool rail + 280pt right sidebar (watchlist / alerts / paper).
+
+fn rail_key(prefix: str, idx: u64) -> str {
+    let out: str = prefix.clone()
+    std.text.push_u64(mut out, idx)
+    out
 }
 
-/// 44pt tool rail on the left: cursor / line tools and Clear drawings.
 pub fn draw_tool_rail(s: AppState, mut v: ui.View<AppMsg>) {
-    v.col("tool-rail", ui.Box { w: ui.Sizing.Fixed { pt: 44.0 }, h: ui.Sizing.Fill, gap: 4.0, pad: ui.Insets.all(4.0) }) { mut v =>
-        let normal_st = v.style(ui.Style { bg: .None })
-        let active_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(200, 16, 24, 1.0)) })
-        v.button_styled("tool-cursor", "Cursor", if s.active_tool == .Cursor { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.Cursor))
-        v.button_styled("tool-trendline", "Trend", if s.active_tool == .TrendLine { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.TrendLine))
-        v.button_styled("tool-hline", "H-Line", if s.active_tool == .HorizontalLine { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.HorizontalLine))
-        v.button_styled("tool-fib", "Fib", if s.active_tool == .FibRetracement { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.FibRetracement))
-        v.button_styled("tool-range", "Range", if s.active_tool == .PriceRange { active_st } else { normal_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.PriceRange))
-        v.button_styled("tool-clear", "Clear", normal_st, AppMsg.ClearDrawings)
+    let bg_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_chrome()) })
+    v.col("tool-rail", ui.Box {
+        style: bg_id,
+        w: .Fixed { pt: 44.0 },
+        h: .Fill,
+        gap: 4.0,
+        pad: ui.Insets.xy(5.0, 4.0),
+    }) {
+        mut v =>
+        let active_st: ui.StyleId = v.style(ui.Style {
+            bg: .Some(color_surface_selected()),
+            color: .Some(color_text_primary()),
+            radius: 6.0,
+            font: font_small(),
+            pad: ui.Insets.xy(0.0, 0.0),
+        })
+        let idle_st: ui.StyleId = v.style(ui.Style {
+            color: .Some(color_text_secondary()),
+            hover_bg: .Some(color_surface()),
+            pressed_bg: .Some(color_surface()),
+            radius: 6.0,
+            font: font_small(),
+            pad: ui.Insets.xy(0.0, 0.0),
+        })
+        v.button_box("rail-cursor", "+", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, if s.active_tool == chart_core.DrawingTool.Cursor { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.Cursor))
+        v.button_box("rail-trend", "/", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, if s.active_tool == chart_core.DrawingTool.TrendLine { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.TrendLine))
+        v.button_box("rail-hline", "—", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, if s.active_tool == chart_core.DrawingTool.HorizontalLine { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.HorizontalLine))
+        v.button_box("rail-fib", "Fib", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, if s.active_tool == chart_core.DrawingTool.FibRetracement { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.FibRetracement))
+        v.button_box("rail-range", "[]", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, if s.active_tool == chart_core.DrawingTool.PriceRange { active_st } else { idle_st }, AppMsg.SelectDrawingTool(chart_core.DrawingTool.PriceRange))
+        let hl_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_border()) })
+        v.rect("rail-hl", ui.Box { style: hl_id, w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 1.0 } })
+        v.button_box("rail-clear", "Clr", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, idle_st, AppMsg.ClearDrawings)
+        v.spacer("rail-spacer", .Fill, .Fill)
+        v.button_box("rail-alerts", "Alr", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, if s.sidebar_open && s.sidebar_tab == SidebarTab.Alerts { active_st } else { idle_st }, AppMsg.OpenSidebarTab(SidebarTab.Alerts))
+        v.button_box("rail-paper", "Ppr", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, if s.sidebar_open && s.sidebar_tab == SidebarTab.Paper { active_st } else { idle_st }, AppMsg.OpenSidebarTab(SidebarTab.Paper))
+        v.button_box("rail-tv", "TV", .Fixed { pt: 34.0 }, .Fixed { pt: 34.0 }, idle_st, AppMsg.OpenModal(ActiveModal.TradingViewSettings))
     }
 }
 
-/// 280pt right sidebar with Watchlist, Alerts and Paper tabs.
 pub fn draw_right_sidebar(s: AppState, mut v: ui.View<AppMsg>) {
-    if !s.sidebar_open { return }
-    v.col("right-sidebar", ui.Box { w: ui.Sizing.Fixed { pt: 280.0 }, h: ui.Sizing.Fill, gap: 6.0, pad: ui.Insets.all(8.0) }) { mut v =>
-        let normal_st = v.style(ui.Style { bg: .None })
-        let active_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(200, 16, 24, 1.0)) })
-        let field_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(26, 26, 28, 1.0)) })
-        let field_st = ui.FieldSpec { style: field_id }
-        v.button_styled("tab-watchlist", "Watchlist", if s.sidebar_tab == .Watchlist { active_st } else { normal_st }, AppMsg.SelectSidebarTab(SidebarTab.Watchlist))
-        v.button_styled("tab-alerts", "Alerts", if s.sidebar_tab == .Alerts { active_st } else { normal_st }, AppMsg.SelectSidebarTab(SidebarTab.Alerts))
-        v.button_styled("tab-paper", "Paper", if s.sidebar_tab == .Paper { active_st } else { normal_st }, AppMsg.SelectSidebarTab(SidebarTab.Paper))
+    if !s.sidebar_open {
+        return
+    }
+    let bg_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_chrome()) })
+    v.col("right-sidebar", ui.Box {
+        style: bg_id,
+        w: .Fixed { pt: 280.0 },
+        h: .Fill,
+        gap: 8.0,
+        pad: ui.Insets.all(8.0),
+    }) {
+        mut v =>
+        let tab_track_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), border: .Some(color_border()), border_w: 1.0, radius: 8.0 })
+        v.row("sidebar-tabs", ui.Box {
+            style: tab_track_id,
+            gap: 4.0,
+            pad: ui.Insets.all(3.0),
+        }) {
+            mut v =>
+            let seg_active: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface_selected()), color: .Some(color_text_primary()), radius: 6.0, font: font_small(), pad: ui.Insets.xy(8.0, 0.0) })
+            let seg_idle: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_small(), pad: ui.Insets.xy(8.0, 0.0) })
+            v.button_box("sb-tab-watchlist", "Watchlist", .Fill, .Fixed { pt: 30.0 }, if s.sidebar_tab == SidebarTab.Watchlist { seg_active } else { seg_idle }, AppMsg.OpenSidebarTab(SidebarTab.Watchlist))
+            v.button_box("sb-tab-alerts", "Alerts", .Fill, .Fixed { pt: 30.0 }, if s.sidebar_tab == SidebarTab.Alerts { seg_active } else { seg_idle }, AppMsg.OpenSidebarTab(SidebarTab.Alerts))
+            v.button_box("sb-tab-paper", "Paper", .Fill, .Fixed { pt: 30.0 }, if s.sidebar_tab == SidebarTab.Paper { seg_active } else { seg_idle }, AppMsg.OpenSidebarTab(SidebarTab.Paper))
+        }
         match s.sidebar_tab {
             .Watchlist => {
-                v.field("wl-input", "Add symbol", s.watchlist_input, field_st, { move q => AppMsg.WatchlistAddInputChanged(q) })
-                v.button_styled("wl-add", "Add", normal_st, AppMsg.WatchlistAddSubmit)
-                let idx: u64 = 0
-                while idx < s.watchlist.len() {
-                    let sym = s.watchlist[idx].clone()
-                    let quote_text: str = match AppState.find_quote(s, sym.clone()) {
-                        .Some(q) => " ${market_core.format_price(q.last, 2)}",
-                        .None => "",
+                v.row("wl-add-row", ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                    mut v =>
+                    let field_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_field()), border: .Some(color_border()), border_w: 1.0, radius: 6.0, color: .Some(color_text_primary()), font: font_body() })
+                    v.field("wl-input", "Add symbol", s.watchlist_input.clone(), ui.FieldSpec { style: field_id }, { move q => AppMsg.WatchlistAddInputChanged(q) })
+                    let add_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), radius: 6.0, font: font_bold(), pad: ui.Insets.xy(10.0, 0.0) })
+                    v.button_styled("wl-add-btn", "+", add_st, AppMsg.WatchlistAddSubmit)
+                }
+                v.scroll("wl-scroll", ui.Box { w: .Fill, h: .Fill }) {
+                    mut v =>
+                    let i: u64 = 0
+                    while i < s.watchlist.len() {
+                        let sym: str = s.watchlist[i].clone()
+                        let qopt: Option<market_core.Quote> = AppState.find_quote(s, sym.clone())
+                        let (price_txt, chg_txt, chg_up): (str, str, bool) = match qopt {
+                            .Some(q) => {
+                                let up: bool = q.change_pct >= 0.0
+                                let p_str: str = market_core.format_price(q.last, 2)
+                                let sign: str = if up { "+" } else { "" }
+                                let c_str: str = "${sign}${market_core.format_price(q.change_pct, 2)}%"
+                                (p_str, c_str, up)
+                            }
+                            .None => ("", "", false),
+                        }
+                        let tag: str = if sym.len() >= 8 && sym[0..8] == "BINANCE:" {
+                            "BINANCE"
+                        } else if sym.len() >= 6 && sym[0..6] == "YAHOO:" {
+                            "YAHOO"
+                        } else {
+                            "TV"
+                        }
+                        v.row(rail_key("wl-row-", i), ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
+                            mut v =>
+                            let row_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(8.0, 0.0) })
+                            v.button_box(rail_key("wl-select-", i), "${short_symbol(sym.clone())} · ${tag}", .Fill, .Fixed { pt: 32.0 }, row_st, AppMsg.WatchlistSelect(sym.clone()))
+                            let price_st: ui.StyleId = v.style(ui.Style { color: .Some(if chg_up { color_up() } else { color_down() }), font: font_tabular() })
+                            let _ = price_st
+                            if !price_txt.is_empty() {
+                                let mono_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_tabular() })
+                                v.text(rail_key("wl-price-", i), price_txt.clone(), mono_st)
+                            }
+                            if !chg_txt.is_empty() {
+                                let c_st: ui.StyleId = v.style(ui.Style { color: .Some(if chg_up { color_up() } else { color_down() }), font: font_tabular() })
+                                v.text(rail_key("wl-chg-", i), chg_txt.clone(), c_st)
+                            }
+                            let x_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 4.0, font: font_small(), pad: ui.Insets.xy(5.0, 0.0) })
+                            v.button_styled(rail_key("wl-remove-", i), "×", x_st, AppMsg.WatchlistRemove(sym.clone()))
+                        }
+                        i += 1
                     }
-                    v.button_styled(sb_key("wl-sel", idx), "$sym$quote_text", normal_st, AppMsg.WatchlistSelect(sym.clone()))
-                    v.button_styled(sb_key("wl-rm", idx), "x $sym", normal_st, AppMsg.WatchlistRemove(sym))
-                    idx += 1
                 }
             }
             .Alerts => {
-                v.field("alert-price", "Price", s.alert_price_input, field_st, { move q => AppMsg.AlertPriceInputChanged(q) })
-                v.button_styled("alert-add", "Add Alert", normal_st, AppMsg.AlertAddSubmit)
-                let idx: u64 = 0
-                while idx < s.alerts.len() {
-                    let a = s.alerts[idx]
-                    v.text(sb_key("alert-row", idx), "${a.symbol} ${a.condition.label()} ${market_core.format_price(a.target_price, 2)}", ui.StyleId.none())
-                    v.button_styled(sb_key("alert-del", idx), "Delete ${a.symbol}", normal_st, AppMsg.AlertDelete(a.id))
-                    idx += 1
+                let alert_card_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), border: .Some(color_border()), border_w: 1.0, radius: 8.0 })
+                v.col("alert-add-card", ui.Box {
+                    style: alert_card_id,
+                    w: .Fill,
+                    gap: 6.0,
+                    pad: ui.Insets.all(10.0),
+                }) {
+                    mut v =>
+                    let field_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_field()), border: .Some(color_border()), border_w: 1.0, radius: 6.0, color: .Some(color_text_primary()), font: font_body() })
+                    v.field("alert-price-input", "Alert price", s.alert_price_input.clone(), ui.FieldSpec { style: field_id }, { move q => AppMsg.AlertPriceInputChanged(q) })
+                    let add_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                    v.button_styled("alert-add-btn", "Add Alert", add_st, AppMsg.AlertAddSubmit)
                 }
-                let t: u64 = 0
-                while t < s.alert_triggers.len() {
-                    let trig = s.alert_triggers[t]
-                    v.text(sb_key("alert-log", t), "Triggered: ${trig.symbol} @ ${market_core.format_price(trig.price, 2)}", ui.StyleId.none())
-                    t += 1
+                v.scroll("alert-scroll", ui.Box { w: .Fill, h: .Fill }) {
+                    mut v =>
+                    let i: u64 = 0
+                    while i < s.alerts.len() {
+                        let r = s.alerts[i]
+                        v.row(rail_key("alert-row-", i), ui.Box { w: .Fill, gap: 4.0, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
+                            mut v =>
+                            let mono_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_tabular() })
+                            v.text(rail_key("alert-text-", i), "${r.symbol} > ${market_core.format_price(r.target_price, 2)}", mono_st)
+                            let del_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 4.0, font: font_small(), pad: ui.Insets.xy(5.0, 0.0) })
+                            v.button_styled(rail_key("alert-del-", i), "×", del_st, AppMsg.AlertDelete(r.id))
+                        }
+                        i += 1
+                    }
+                    let head_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_bold() })
+                    v.text("alert-triggers-head", "Triggered", head_st)
+                    let ti: u64 = 0
+                    while ti < s.alert_triggers.len() {
+                        let t = s.alert_triggers[ti]
+                        let trig_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_small() })
+                        v.text(rail_key("alert-trigger-", ti), "${t.symbol} @ ${market_core.format_price(t.price, 2)}", trig_st)
+                        ti += 1
+                    }
                 }
             }
             .Paper => {
-                let equity: f64 = s.paper.cash
-                let p: u64 = 0
-                while p < s.paper.positions.len() {
-                    equity += s.paper.positions[p].qty * s.paper.positions[p].avg_entry
-                    p += 1
+                let paper_equity: f64 = s.paper.cash
+                let eq_i: u64 = 0
+                while eq_i < s.paper.positions.len() {
+                    paper_equity += s.paper.positions[eq_i].qty * s.paper.positions[eq_i].avg_entry
+                    eq_i += 1
                 }
-                v.text("paper-cash", "Cash: ${market_core.format_price(s.paper.cash, 2)}", ui.StyleId.none())
-                v.text("paper-pnl", "Realized PnL: ${market_core.format_price(s.paper.realized_pnl, 2)}", ui.StyleId.none())
-                v.text("paper-equity", "Equity: ${market_core.format_price(equity, 2)}", ui.StyleId.none())
-                if s.paper_status != "" {
-                    v.text("paper-status", s.paper_status.clone(), ui.StyleId.none())
+                let paper_card_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_surface()), border: .Some(color_border()), border_w: 1.0, radius: 8.0 })
+                v.col("paper-summary", ui.Box {
+                    style: paper_card_id,
+                    w: .Fill,
+                    gap: 2.0,
+                    pad: ui.Insets.all(10.0),
+                }) {
+                    mut v =>
+                    let lab_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_small() })
+                    let val_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_tabular() })
+                    v.text("paper-cash-label", "Cash", lab_st)
+                    v.text("paper-cash-val", market_core.format_price(s.paper.cash, 2), val_st)
+                    v.text("paper-pnl-label", "Realized PnL", lab_st)
+                    v.text("paper-pnl-val", market_core.format_price(s.paper.realized_pnl, 2), val_st)
+                    v.text("paper-equity-label", "Equity", lab_st)
+                    v.text("paper-equity-val", market_core.format_price(paper_equity, 2), val_st)
                 }
-                v.field("paper-qty", "Qty", s.paper_qty_input, field_st, { move q => AppMsg.PaperQtyInputChanged(q) })
-                v.button_styled("paper-buy", "Buy", normal_st, AppMsg.PaperBuy)
-                v.button_styled("paper-sell", "Sell", normal_st, AppMsg.PaperSell)
-                let idx: u64 = 0
-                while idx < s.paper.positions.len() {
-                    let pos = s.paper.positions[idx]
-                    v.text(sb_key("paper-pos", idx), "${pos.symbol} qty=${market_core.format_price(pos.qty, 2)} avg=${market_core.format_price(pos.avg_entry, 2)}", ui.StyleId.none())
-                    idx += 1
+                let paper_field_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_field()), border: .Some(color_border()), border_w: 1.0, radius: 6.0, color: .Some(color_text_primary()), font: font_body() })
+                v.field("paper-qty-input", "Quantity", s.paper_qty_input.clone(), ui.FieldSpec { style: paper_field_id }, { move q => AppMsg.PaperQtyInputChanged(q) })
+                v.row("paper-order-row", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(0.0, 0.0) }) {
+                    mut v =>
+                    let buy_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_up()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                    let sell_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_down()), color: .Some(color_text_primary()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+                    v.button_styled("paper-buy", "Buy", buy_st, AppMsg.PaperBuy)
+                    v.button_styled("paper-sell", "Sell", sell_st, AppMsg.PaperSell)
+                }
+                if !s.paper_status.is_empty() {
+                    let st_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_small() })
+                    v.text("paper-status", s.paper_status.clone(), st_st)
+                }
+                v.text("paper-positions-head", "Positions", ui.StyleId.none())
+                let pi: u64 = 0
+                while pi < s.paper.positions.len() {
+                    let pos = s.paper.positions[pi]
+                    let mono_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_tabular() })
+                    v.text(rail_key("paper-pos-", pi), "${pos.symbol} ${market_core.format_price(pos.qty, 2)} @ ${market_core.format_price(pos.avg_entry, 2)}", mono_st)
+                    pi += 1
                 }
             }
         }

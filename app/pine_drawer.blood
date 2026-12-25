@@ -1,26 +1,50 @@
 namespace bloodview
 
-/// 210pt collapsible bottom drawer for Pine script editing.
+// 210pt bottom drawer for Pine script editing.
+
+fn pine_err_key(idx: u64) -> str {
+    let out: str = "pine-error-".clone()
+    std.text.push_u64(mut out, idx)
+    out
+}
+
 pub fn draw_pine_drawer(s: AppState, mut v: ui.View<AppMsg>) {
     if !s.pine_open { return }
-    v.col("pine-drawer", ui.Box { h: ui.Sizing.Fixed { pt: 210.0 }, w: ui.Sizing.Fill, gap: 6.0, pad: ui.Insets.all(8.0) }) { mut v =>
-        let normal_st = v.style(ui.Style { bg: .None })
-        let field_id = v.style(ui.Style { bg: .Some(ui.Color.srgb(15, 15, 16, 1.0)) })
-        let field_st = ui.FieldSpec { style: field_id }
-        v.text("pine-title", "Pine Script", ui.StyleId.none())
-        if s.pine_name != "" {
-            v.text("pine-name", "Script: ${s.pine_name}", ui.StyleId.none())
+    let bg_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_chrome()) })
+    v.col("pine-drawer", ui.Box {
+        style: bg_id,
+        h: .Fixed { pt: 210.0 },
+        w: .Fill,
+        gap: 6.0,
+        pad: ui.Insets.all(8.0),
+    }) {
+        mut v =>
+        let hl_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_border()) })
+        v.rect("pine-hairline", ui.Box { style: hl_id, w: .Fill, h: .Fixed { pt: 1.0 } })
+        v.row("pine-header", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(0.0, 0.0), align: ui.Align.Center }) {
+            mut v =>
+            let title_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_bold() })
+            v.text("pine-title", "Pine Script", title_st)
+            if s.pine_name != "" {
+                let name_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_small() })
+                v.text("pine-name", "Script: ${s.pine_name}", name_st)
+            }
+            v.spacer("pine-header-spacer", .Fill, .Fixed { pt: 1.0 })
+            let normal_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(8.0, 0.0) })
+            let primary_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), hover_bg: .Some(color_blood_hover()), radius: 6.0, font: font_body(), pad: ui.Insets.xy(10.0, 0.0) })
+            v.button_styled("pine-run", "Run", primary_st, AppMsg.PineRun)
+            v.button_styled("pine-save", "Save", normal_st, AppMsg.PineSave)
+            v.button_styled("pine-close", "Close", normal_st, AppMsg.TogglePineDrawer)
         }
-        v.field("pine-source", "Pine source", s.pine_source, field_st, { move q => AppMsg.PineSourceChanged(q) })
-        v.button_styled("pine-run", "Run", normal_st, AppMsg.PineRun)
-        v.button_styled("pine-save", "Save", normal_st, AppMsg.PineSave)
-        v.button_styled("pine-close", "Close", normal_st, AppMsg.TogglePineDrawer)
+        let field_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_field()), border: .Some(color_border()), border_w: 1.0, radius: 6.0, color: .Some(color_text_primary()), font: font_mono() })
+        v.field("pine-source", "Pine source", s.pine_source, ui.FieldSpec { style: field_id }, { move q => AppMsg.PineSourceChanged(q) })
         match s.pine_output {
             .Some(out) => {
                 if out.errors.len() > 0 {
                     let i: u64 = 0
                     while i < out.errors.len() {
-                        v.text("pine-error", "Pine error: ${out.errors[i]}", ui.StyleId.none())
+                        let err_st: ui.StyleId = v.style(ui.Style { bg: .Some(color_blood()), color: .Some(color_text_primary()), radius: 6.0, font: font_small(), pad: ui.Insets.xy(8.0, 2.0) })
+                        v.text(pine_err_key(i), "Pine error: ${out.errors[i].clone()}", err_st)
                         i += 1
                     }
                 }

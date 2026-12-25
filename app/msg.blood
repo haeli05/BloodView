@@ -4,6 +4,8 @@ namespace bloodview
 
 @derive(Copy, Eq, Show) pub enum SidebarTab { Watchlist, Alerts, Paper }
 
+@derive(Copy, Eq, Show) pub enum TvAuthMode { Cookies, AuthToken }
+
 // Clone is structural in Blood v0.0.22: every variant payload (str, enums,
 // integers and floats) is cloneable, so AppMsg satisfies std.Clone without
 // an explicit impl or derive. ui.app.Runner.next relies on this.
@@ -54,4 +56,17 @@ pub enum AppMsg {
     TvConnectAndTest,
     TvSaveKeychain,
     TvClearCredentials,
+    NewTab,
+    SelectTab(u64),
+    CloseTab(u64),
+    OpenSidebarTab(SidebarTab),
+    TvSelectAuthMode(TvAuthMode),
+    TvQuickPasteChanged(str),
+    TvApplyQuickPaste,
+    TvOpenBrowser,
+    TvUseForActiveChart,
+    ChartDragStart { pane_id: u64 },
+    ChartDragMove { pane_id: u64, dx: f32, dy: f32, plot_w: f32, plot_h: f32 },
+    ChartDragEnd { pane_id: u64 },
+    DismissStatusBanner,
 }

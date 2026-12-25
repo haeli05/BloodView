@@ -18,6 +18,17 @@ pub struct ChartPane {
     pub last_plot_w: f32,
     pub last_plot_h: f32,
     pub history_requested: bool,
+    pub drag_last_dx: f32,
+    pub drag_last_dy: f32,
+}
+
+pub struct WorkspaceTab {
+    pub id: u64,
+    pub title: str,
+    pub is_empty_page: bool,
+    pub panes: Vec<ChartPane>,
+    pub active_pane: u64,
+    pub grid_mode: chart_core.GridMode,
 }
 
 pub struct AppState {
@@ -59,6 +70,15 @@ pub struct AppState {
     pub dirty_save_pine: bool,
     pub dirty_save_drawings: bool,
     pub dirty_save_alerts: bool,
+    pub tabs: Vec<WorkspaceTab>,
+    pub active_tab: u64,
+    pub next_tab_id: u64,
+    pub next_pane_id: u64,
+    pub is_empty_page: bool,
+    pub tv_auth_mode: TvAuthMode,
+    pub tv_quick_paste: str,
+    pub tv_status_detail: str,
+    pub dirty_open_tv_browser: bool,
 }
 
 fn make_pane(id: u64, symbol: str, source: market_core.DataSource) -> ChartPane {
@@ -78,6 +98,8 @@ fn make_pane(id: u64, symbol: str, source: market_core.DataSource) -> ChartPane 
         last_plot_w: 0.0,
         last_plot_h: 0.0,
         history_requested: false,
+        drag_last_dx: 0.0,
+        drag_last_dy: 0.0,
     }
 }
 
@@ -109,12 +131,155 @@ fn active_index(s: AppState) -> Option<u64> {
     }
 }
 
+fn clone_pane(p: ChartPane) -> ChartPane {
+    ChartPane {
+        id: p.id,
+        symbol: p.symbol.clone(),
+        source: p.source,
+        tf: p.tf,
+        kind: p.kind,
+        vp: p.vp,
+        raw_bars: [],
+        drawings: [],
+        hover_x: 0.0,
+        hover_y: 0.0,
+        hovered: false,
+        draft_anchor: .None,
+        last_plot_w: 0.0,
+        last_plot_h: 0.0,
+        history_requested: false,
+        drag_last_dx: 0.0,
+        drag_last_dy: 0.0,
+    }
+}
+
+fn clone_panes(panes: Vec<ChartPane>) -> Vec<ChartPane> {
+    let out: Vec<ChartPane> = []
+    for p in panes {
+        out.push(clone_pane(p))
+    }
+    out
+}
+
+fn find_tab_index(s: AppState, tab_id: u64) -> Option<u64> {
+    let i: u64 = 0
+    while i < s.tabs.len() {
+        if s.tabs[i].id == tab_id {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn short_symbol(sym: str) -> str {
+    let pos_opt: Option<u64> = try {
+        .Some(sym.find(":")?)
+    } catch {
+        std.NotFound {} => .None,
+    }
+    match pos_opt {
+        .Some(pos) => sym[pos + 1..sym.len()].clone(),
+        .None => sym.clone(),
+    }
+}
+
+pub fn has_tv_login(s: AppState) -> bool {
+    match s.connection {
+        .ConnectedPro { .. } | .ConnectedFree => true,
+        _ => !market_core.TvCredentials.is_empty(s.tv_creds),
+    }
+}
+
+// Map a TradingView-only symbol back to a free feed (Binance for
+// crypto-like symbols, Yahoo otherwise).
+fn free_feed_for(sym: str) -> (market_core.DataSource, str) {
+    let base: str = short_symbol(sym.clone())
+    if sym.len() >= 8 && sym[0..8] == "BINANCE:" {
+        return (market_core.DataSource.Binance, sym.clone())
+    }
+    if sym.len() >= 8 && sym[0..8] == "binance:" {
+        return (market_core.DataSource.Binance, sym.clone())
+    }
+    if base == "BTC" {
+        return (market_core.DataSource.Binance, "BINANCE:BTCUSDT")
+    }
+    if base == "ETH" {
+        return (market_core.DataSource.Binance, "BINANCE:ETHUSDT")
+    }
+    if base == "SOL" {
+        return (market_core.DataSource.Binance, "BINANCE:SOLUSDT")
+    }
+    if base == "BTCUSDT" {
+        return (market_core.DataSource.Binance, "BINANCE:BTCUSDT")
+    }
+    if base == "ETHUSDT" {
+        return (market_core.DataSource.Binance, "BINANCE:ETHUSDT")
+    }
+    if base == "SOLUSDT" {
+        return (market_core.DataSource.Binance, "BINANCE:SOLUSDT")
+    }
+    (market_core.DataSource.Yahoo, sym.clone())
+}
+
+priv fn sync_current_tab(mut s: AppState) {
+    match find_tab_index(s, s.active_tab) {
+        .Some(ti) => {
+            s.tabs[ti].panes = clone_panes(s.panes)
+            s.tabs[ti].active_pane = s.active_pane
+            s.tabs[ti].grid_mode = s.grid_mode
+            s.tabs[ti].is_empty_page = s.is_empty_page
+            if s.is_empty_page {
+                s.tabs[ti].title = "New Tab"
+            } else {
+                match active_index(s) {
+                    .Some(ai) => s.tabs[ti].title = short_symbol(s.panes[ai].symbol.clone())
+                    .None => {}
+                }
+            }
+        }
+        .None => {}
+    }
+}
+
+priv fn load_tab_by_id(mut s: AppState, tab_id: u64) -> bool {
+    match find_tab_index(s, tab_id) {
+        .Some(ti) => {
+            s.active_tab = tab_id
+            s.panes = clone_panes(s.tabs[ti].panes)
+            s.active_pane = s.tabs[ti].active_pane
+            s.grid_mode = s.tabs[ti].grid_mode
+            s.is_empty_page = s.tabs[ti].is_empty_page
+            true
+        }
+        .None => false,
+    }
+}
+
+priv fn set_active_tab_title(mut s: AppState, title: str, is_empty: bool) {
+    match find_tab_index(s, s.active_tab) {
+        .Some(ti) => {
+            s.tabs[ti].title = title.clone()
+            s.tabs[ti].is_empty_page = is_empty
+        }
+        .None => {}
+    }
+}
+
 pub fn AppState.initial() -> AppState {
     let panes: Vec<ChartPane> = []
-    panes.push(make_pane(0, "NASDAQ:AAPL", market_core.DataSource.TradingView))
-    panes.push(make_pane(1, "BINANCE:BTCUSDT", market_core.DataSource.Binance))
-    panes.push(make_pane(2, "NASDAQ:NVDA", market_core.DataSource.TradingView))
-    panes.push(make_pane(3, "FX:EURUSD", market_core.DataSource.TradingView))
+    panes.push(make_pane(0, "BINANCE:BTCUSDT", market_core.DataSource.Binance))
+    panes.push(make_pane(1, "BINANCE:ETHUSDT", market_core.DataSource.Binance))
+    panes.push(make_pane(2, "YAHOO:AAPL", market_core.DataSource.Yahoo))
+    panes.push(make_pane(3, "YAHOO:NVDA", market_core.DataSource.Yahoo))
+    let tab1_panes: Vec<ChartPane> = []
+    tab1_panes.push(make_pane(4, "YAHOO:AAPL", market_core.DataSource.Yahoo))
+    tab1_panes.push(make_pane(5, "YAHOO:MSFT", market_core.DataSource.Yahoo))
+    tab1_panes.push(make_pane(6, "BINANCE:SOLUSDT", market_core.DataSource.Binance))
+    tab1_panes.push(make_pane(7, "YAHOO:SPY", market_core.DataSource.Yahoo))
+    let tabs: Vec<WorkspaceTab> = []
+    tabs.push(WorkspaceTab { id: 0, title: "BTC/USDT", is_empty_page: false, panes: clone_panes(panes), active_pane: 0, grid_mode: chart_core.GridMode.Single })
+    tabs.push(WorkspaceTab { id: 1, title: "AAPL", is_empty_page: false, panes: tab1_panes, active_pane: 4, grid_mode: chart_core.GridMode.Single })
     let ind_toggles: Vec<IndicatorToggle> = []
     ind_toggles.push(IndicatorToggle { name: "SMA 20", spec: indicators.BuiltinIndicator.Sma { period: 20, color: 4294901761 }, enabled: false })
     ind_toggles.push(IndicatorToggle { name: "EMA 50", spec: indicators.BuiltinIndicator.Ema { period: 50, color: 16711935 }, enabled: false })
@@ -124,6 +289,17 @@ pub fn AppState.initial() -> AppState {
     ind_toggles.push(IndicatorToggle { name: "Volume", spec: indicators.BuiltinIndicator.Volume, enabled: true })
     ind_toggles.push(IndicatorToggle { name: "RSI 14", spec: indicators.BuiltinIndicator.Rsi { period: 14 }, enabled: false })
     ind_toggles.push(IndicatorToggle { name: "MACD 12/26/9", spec: indicators.BuiltinIndicator.Macd { fast: 12, slow: 26, signal: 9 }, enabled: false })
+    let watchlist: Vec<str> = []
+    watchlist.push("BINANCE:BTCUSDT")
+    watchlist.push("BINANCE:ETHUSDT")
+    watchlist.push("BINANCE:SOLUSDT")
+    watchlist.push("BINANCE:BNBUSDT")
+    watchlist.push("YAHOO:AAPL")
+    watchlist.push("YAHOO:NVDA")
+    watchlist.push("YAHOO:MSFT")
+    watchlist.push("YAHOO:TSLA")
+    watchlist.push("YAHOO:SPY")
+    watchlist.push("YAHOO:QQQ")
     AppState {
         panes: panes,
         active_pane: 0,
@@ -135,9 +311,9 @@ pub fn AppState.initial() -> AppState {
         pine_name: "",
         pine_source: indicators.default_sample_script(),
         pine_output: .None,
-        sidebar_open: false,
+        sidebar_open: true,
         sidebar_tab: SidebarTab.Watchlist,
-        watchlist: [],
+        watchlist: watchlist,
         watchlist_input: "",
         quotes: [],
         alerts: [],
@@ -163,6 +339,15 @@ pub fn AppState.initial() -> AppState {
         dirty_save_pine: false,
         dirty_save_drawings: false,
         dirty_save_alerts: false,
+        tabs: tabs,
+        active_tab: 0,
+        next_tab_id: 2,
+        next_pane_id: 8,
+        is_empty_page: false,
+        tv_auth_mode: TvAuthMode.Cookies,
+        tv_quick_paste: "",
+        tv_status_detail: "",
+        dirty_open_tv_browser: false,
     }
 }
 
@@ -201,11 +386,31 @@ pub fn AppState.apply_market_event(mut s: AppState, move ev: market_core.MarketE
     match move ev {
         .Connection(cs) => {
             match cs {
+                .ConnectedPro { username, plan } => {
+                    if username.is_empty() {
+                        s.tv_status_detail = "Connected to TradingView (Pro)"
+                    } else {
+                        s.tv_status_detail = "Connected to TradingView (Pro) as @${username}"
+                    }
+                    s.connection = market_core.ConnectionState.ConnectedPro { username: username.clone(), plan: plan.clone() }
+                }
+                .ConnectedFree => {
+                    s.tv_status_detail = "Connected to TradingView (Free)"
+                    s.connection = market_core.ConnectionState.ConnectedFree
+                }
+                .Connecting => {
+                    s.tv_status_detail = "Connecting to TradingView..."
+                    s.connection = market_core.ConnectionState.Connecting
+                }
+                .Disconnected => {
+                    s.tv_status_detail = "Disconnected from TradingView"
+                    s.connection = market_core.ConnectionState.Disconnected
+                }
                 .Error { message } => {
                     s.status_banner = message.clone()
+                    s.tv_status_detail = "TradingView error: ${message}"
                     s.connection = market_core.ConnectionState.Error { message: message.clone() }
                 }
-                _ => s.connection = cs
             }
         }
         .Snapshot { pane_id, symbol, tf, bars } => {
@@ -299,9 +504,19 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     s.panes[idx].draft_anchor = .None
                     s.panes[idx].vp = chart_core.Viewport.default()
                     s.panes[idx].history_requested = false
+                    s.is_empty_page = false
+                    set_active_tab_title(mut s, short_symbol(symbol.clone()), false)
                     s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: s.panes[idx].id, source: source, symbol: symbol.clone(), tf: tf, bars: 200 })
                 }
-                .None => {}
+                .None => {
+                    let pid = s.next_pane_id
+                    s.next_pane_id += 1
+                    s.panes.push(make_pane(pid, symbol.clone(), source))
+                    s.active_pane = pid
+                    s.is_empty_page = false
+                    set_active_tab_title(mut s, short_symbol(symbol.clone()), false)
+                    s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: pid, source: source, symbol: symbol.clone(), tf: market_core.Timeframe.M15, bars: 200 })
+                }
             }
         }
         .SetTimeframe(tf) => {
@@ -406,6 +621,44 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                 .None => {}
             }
         }
+        .ChartDragStart { pane_id } => {
+            match pane_index(s, pane_id) {
+                .Some(idx) => {
+                    s.panes[idx].drag_last_dx = 0.0
+                    s.panes[idx].drag_last_dy = 0.0
+                }
+                .None => {}
+            }
+        }
+        .ChartDragMove { pane_id, dx, dy, plot_w, plot_h } => {
+            match pane_index(s, pane_id) {
+                .Some(idx) => {
+                    let ddx: f32 = dx - s.panes[idx].drag_last_dx
+                    let ddy: f32 = dy - s.panes[idx].drag_last_dy
+                    s.panes[idx].drag_last_dx = dx
+                    s.panes[idx].drag_last_dy = dy
+                    let vp = s.panes[idx].vp
+                    chart_core.Viewport.pan_px(mut vp, ddx, ddy, plot_h)
+                    s.panes[idx].vp = vp
+                    s.panes[idx].last_plot_w = plot_w
+                    s.panes[idx].last_plot_h = plot_h
+                    if dx < -40.0 && !s.panes[idx].history_requested {
+                        s.panes[idx].history_requested = true
+                        s.pending_commands.push(market.HubCommand.RequestMoreHistory { pane_id: pane_id, source: s.panes[idx].source, extra_bars: 200 })
+                    }
+                }
+                .None => {}
+            }
+        }
+        .ChartDragEnd { pane_id } => {
+            match pane_index(s, pane_id) {
+                .Some(idx) => {
+                    s.panes[idx].drag_last_dx = 0.0
+                    s.panes[idx].drag_last_dy = 0.0
+                }
+                .None => {}
+            }
+        }
         .ChartZoom { pane_id, anchor_x, factor, plot_w } => {
             match pane_index(s, pane_id) {
                 .Some(idx) => {
@@ -491,7 +744,8 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
         .CloseModal => s.modal = ActiveModal.None
         .SearchQueryChanged(q) => s.search_query = q
         .SubmitSearch => {
-            s.pending_commands.push(market.HubCommand.Search { source: market_core.DataSource.TradingView, query: s.search_query.clone() })
+            let src: market_core.DataSource = if has_tv_login(s) { market_core.DataSource.TradingView } else { market_core.DataSource.Yahoo }
+            s.pending_commands.push(market.HubCommand.Search { source: src, query: s.search_query.clone() })
         }
         .ToggleIndicator(idx) => {
             if idx < s.indicators.len() {
@@ -500,6 +754,10 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
         }
         .ToggleSidebar => s.sidebar_open = !s.sidebar_open
         .SelectSidebarTab(tab) => s.sidebar_tab = tab
+        .OpenSidebarTab(tab) => {
+            s.sidebar_open = true
+            s.sidebar_tab = tab
+        }
         .WatchlistAddInputChanged(q) => s.watchlist_input = q
         .WatchlistAddSubmit => {
             let q: str = s.watchlist_input.clone()
@@ -527,15 +785,17 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
             if removed { s.dirty_save_watchlist = true }
         }
         .WatchlistSelect(sym) => {
+            let (new_source, new_symbol) = if sym.len() >= 8 && sym[0..8] == "BINANCE:" {
+                (market_core.DataSource.Binance, sym.clone())
+            } else if sym.len() >= 6 && sym[0..6] == "YAHOO:" {
+                (market_core.DataSource.Yahoo, sym.clone())
+            } else if has_tv_login(s) {
+                (market_core.DataSource.TradingView, sym.clone())
+            } else {
+                (market_core.DataSource.Yahoo, sym.clone())
+            }
             match active_index(s) {
                 .Some(idx) => {
-                    let (new_source, new_symbol) = if sym == "BINANCE:BTCUSDT" || sym == "BINANCE:ETHUSDT" {
-                        (market_core.DataSource.Binance, sym.clone())
-                    } else if sym.contains(":") {
-                        (market_core.DataSource.TradingView, sym.clone())
-                    } else {
-                        (market_core.DataSource.TradingView, sym.clone())
-                    }
                     let tf = s.panes[idx].tf
                     s.panes[idx].symbol = new_symbol.clone()
                     s.panes[idx].source = new_source
@@ -543,9 +803,19 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
                     s.panes[idx].draft_anchor = .None
                     s.panes[idx].vp = chart_core.Viewport.default()
                     s.panes[idx].history_requested = false
+                    s.is_empty_page = false
+                    set_active_tab_title(mut s, short_symbol(new_symbol.clone()), false)
                     s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: s.panes[idx].id, source: new_source, symbol: new_symbol.clone(), tf: tf, bars: 200 })
                 }
-                .None => {}
+                .None => {
+                    let pid = s.next_pane_id
+                    s.next_pane_id += 1
+                    s.panes.push(make_pane(pid, new_symbol.clone(), new_source))
+                    s.active_pane = pid
+                    s.is_empty_page = false
+                    set_active_tab_title(mut s, short_symbol(new_symbol.clone()), false)
+                    s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: pid, source: new_source, symbol: new_symbol.clone(), tf: market_core.Timeframe.M15, bars: 200 })
+                }
             }
         }
         .AlertPriceInputChanged(q) => s.alert_price_input = q
@@ -663,15 +933,59 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
         .TvSessionIdChanged(q) => s.tv_session_input = q
         .TvSessionSignChanged(q) => s.tv_sign_input = q
         .TvAuthTokenChanged(q) => s.tv_token_input = q
-        .TvConnectAndTest => {
-            s.tv_creds = market_core.TvCredentials {
-                sessionid: s.tv_session_input.clone(),
-                sessionid_sign: s.tv_sign_input.clone(),
-                auth_token: s.tv_token_input.clone(),
+        .TvSelectAuthMode(m) => s.tv_auth_mode = m
+        .TvQuickPasteChanged(q) => s.tv_quick_paste = q
+        .TvApplyQuickPaste => {
+            let (sid, sign, tok) = tradingview.parse_cookie_paste(s.tv_quick_paste.clone())
+            if !sid.is_empty() { s.tv_session_input = sid.clone() }
+            if !sign.is_empty() { s.tv_sign_input = sign.clone() }
+            if !tok.is_empty() { s.tv_token_input = tok.clone() }
+            if sid.is_empty() && sign.is_empty() && tok.is_empty() {
+                s.tv_status_detail = "No TradingView sessionid or auth_token found"
+            } else if !sid.is_empty() || !sign.is_empty() {
+                s.tv_auth_mode = TvAuthMode.Cookies
+                if !tok.is_empty() {
+                    s.tv_status_detail = "Extracted sessionid and auth_token"
+                } else {
+                    s.tv_status_detail = "Extracted TradingView session cookies"
+                }
+            } else {
+                s.tv_auth_mode = TvAuthMode.AuthToken
+                s.tv_status_detail = "Extracted TradingView auth_token"
             }
-            s.dirty_save_creds = true
-            s.pending_commands.push(market.HubCommand.SetTvCredentials(market_core.TvCredentials.clone_creds(s.tv_creds)))
-            s.status_banner = "TradingView connect requested"
+        }
+        .TvOpenBrowser => s.dirty_open_tv_browser = true
+        .TvUseForActiveChart => {
+            if has_tv_login(s) {
+                match active_index(s) {
+                    .Some(idx) => {
+                        let tf = s.panes[idx].tf
+                        let sym: str = s.panes[idx].symbol.clone()
+                        let pid = s.panes[idx].id
+                        s.panes[idx].source = market_core.DataSource.TradingView
+                        s.panes[idx].raw_bars = []
+                        s.panes[idx].draft_anchor = .None
+                        s.panes[idx].history_requested = false
+                        s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: pid, source: market_core.DataSource.TradingView, symbol: sym.clone(), tf: tf, bars: 200 })
+                    }
+                    .None => {}
+                }
+            }
+        }
+        .TvConnectAndTest => {
+            if s.tv_session_input.is_empty() && s.tv_sign_input.is_empty() && s.tv_token_input.is_empty() {
+                s.tv_status_detail = "Enter a sessionid, sessionid_sign, or auth_token"
+            } else {
+                s.tv_creds = market_core.TvCredentials {
+                    sessionid: s.tv_session_input.clone(),
+                    sessionid_sign: s.tv_sign_input.clone(),
+                    auth_token: s.tv_token_input.clone(),
+                }
+                s.dirty_save_creds = true
+                s.pending_commands.push(market.HubCommand.SetTvCredentials(market_core.TvCredentials.clone_creds(s.tv_creds)))
+                s.tv_status_detail = "Connecting to TradingView..."
+                s.status_banner = "TradingView connect requested"
+            }
         }
         .TvSaveKeychain => {
             s.tv_creds = market_core.TvCredentials {
@@ -682,13 +996,90 @@ pub fn AppState.update_pure(mut s: AppState, move msg: AppMsg) {
             s.dirty_save_creds = true
         }
         .TvClearCredentials => {
+            let i: u64 = 0
+            while i < s.panes.len() {
+                if s.panes[i].source == market_core.DataSource.TradingView {
+                    let old_sym: str = s.panes[i].symbol.clone()
+                    let pid = s.panes[i].id
+                    let tf = s.panes[i].tf
+                    let (nsrc, nsym) = free_feed_for(old_sym.clone())
+                    s.panes[i].source = nsrc
+                    s.panes[i].symbol = nsym.clone()
+                    s.pending_commands.push(market.HubCommand.SubscribeChart { pane_id: pid, source: nsrc, symbol: nsym.clone(), tf: tf, bars: 200 })
+                }
+                i += 1
+            }
+            let ti: u64 = 0
+            while ti < s.tabs.len() {
+                let pi: u64 = 0
+                while pi < s.tabs[ti].panes.len() {
+                    if s.tabs[ti].panes[pi].source == market_core.DataSource.TradingView {
+                        let old_sym: str = s.tabs[ti].panes[pi].symbol.clone()
+                        let (nsrc, nsym) = free_feed_for(old_sym.clone())
+                        s.tabs[ti].panes[pi].source = nsrc
+                        s.tabs[ti].panes[pi].symbol = nsym.clone()
+                    }
+                    pi += 1
+                }
+                ti += 1
+            }
             s.tv_session_input = ""
             s.tv_sign_input = ""
             s.tv_token_input = ""
             s.tv_creds = market_core.TvCredentials.empty()
-            s.dirty_save_creds = true
+            s.dirty_save_creds = false
             s.dirty_clear_creds = true
+            s.tv_status_detail = "TradingView signed out - using free feeds"
             s.pending_commands.push(market.HubCommand.SetTvCredentials(market_core.TvCredentials.clone_creds(s.tv_creds)))
         }
+        .NewTab => {
+            sync_current_tab(mut s)
+            let nid = s.next_tab_id
+            s.next_tab_id += 1
+            s.tabs.push(WorkspaceTab { id: nid, title: "New Tab", is_empty_page: true, panes: [], active_pane: 0, grid_mode: chart_core.GridMode.Single })
+            s.active_tab = nid
+            s.panes = []
+            s.active_pane = 0
+            s.grid_mode = chart_core.GridMode.Single
+            s.is_empty_page = true
+        }
+        .SelectTab(id) => {
+            if id != s.active_tab {
+                sync_current_tab(mut s)
+                let _ = load_tab_by_id(mut s, id)
+            }
+        }
+        .CloseTab(id) => {
+            if s.tabs.len() > 1 {
+                sync_current_tab(mut s)
+                match find_tab_index(s, id) {
+                    .Some(ti) => {
+                        let closing_active: bool = id == s.active_tab
+                        let target_opt: Option<u64> = if closing_active {
+                            let new_idx: u64 = if ti < s.tabs.len() - 1 { ti } else { s.tabs.len() - 2 }
+                            .Some(s.tabs[new_idx].id)
+                        } else {
+                            .None
+                        }
+                        let kept: Vec<WorkspaceTab> = []
+                        let ki: u64 = 0
+                        while ki < s.tabs.len() {
+                            if ki != ti {
+                                let t = s.tabs[ki]
+                                kept.push(WorkspaceTab { id: t.id, title: t.title.clone(), is_empty_page: t.is_empty_page, panes: clone_panes(t.panes), active_pane: t.active_pane, grid_mode: t.grid_mode })
+                            }
+                            ki += 1
+                        }
+                        s.tabs = kept
+                        match target_opt {
+                            .Some(tid) => { let _ = load_tab_by_id(mut s, tid) }
+                            .None => {}
+                        }
+                    }
+                    .None => {}
+                }
+            }
+        }
+        .DismissStatusBanner => s.status_banner = ""
     }
 }

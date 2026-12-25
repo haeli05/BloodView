@@ -1,0 +1,119 @@
+namespace bloodview
+
+// 40pt recessed tab strip. The leading 84pt spacer keeps tabs clear of the
+// macOS traffic lights. Tabs sit flush along the bottom edge.
+
+fn tab_key(prefix: str, id: u64) -> str {
+    let out: str = prefix.clone()
+    std.text.push_u64(mut out, id)
+    out
+}
+
+fn pill_kind(s: AppState) -> u64 {
+    match s.connection {
+        .Connecting => 1,
+        .ConnectedPro { .. } => 2,
+        .ConnectedFree => 3,
+        .Error { .. } => 4,
+        .Disconnected => 0,
+    }
+}
+
+pub fn draw_tab_bar(s: AppState, mut v: ui.View<AppMsg>) {
+    let kind: u64 = pill_kind(s)
+    let pill_label: str = match kind {
+        0 => "Free Feeds · Sign in to TV",
+        1 => "TV: Connecting...",
+        2 => {
+            match s.connection {
+                .ConnectedPro { username, plan } => {
+                    if username.is_empty() { "TV Pro" } else { "TV Pro · @${username}" }
+                }
+                _ => "TV Pro",
+            }
+        }
+        3 => "TV Free",
+        _ => "TV: Auth Error",
+    }
+    let price_opt: Option<f64> = AppState.active_last_price(s)
+    let bar_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_tab_strip()) })
+    v.row("tab-bar", ui.Box {
+        style: bar_id,
+        h: .Fixed { pt: 40.0 },
+        w: .Fill,
+        gap: 0.0,
+        pad: ui.Insets { left: 0.0, top: 8.0, right: 10.0, bottom: 0.0, specified: true },
+        align: ui.Align.Center,
+    }) {
+        mut v =>
+        // Leading spacer clears the macOS traffic lights.
+        v.spacer("tab-bar-traffic-spacer", .Fixed { pt: 84.0 }, .Fixed { pt: 1.0 })
+        let ti: u64 = 0
+        while ti < s.tabs.len() {
+            if ti > 0 {
+                let hl_id: ui.StyleId = v.style(ui.Style { bg: .Some(color_border()) })
+                v.rect(tab_key("tab-bar-sep-", ti), ui.Box { style: hl_id, w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 } })
+            }
+            let tab = s.tabs[ti]
+            if tab.id == s.active_tab {
+                let active_st: ui.StyleId = v.style(ui.Style {
+                    bg: .Some(color_chrome()),
+                    hover_bg: .Some(color_chrome()),
+                    pressed_bg: .Some(color_chrome()),
+                    border: .Some(color_border()),
+                    border_w: 1.0,
+                    radius: 8.0,
+                    radii: .Some(ui.CornerRadii { tl: 8.0, tr: 8.0, br: 0.0, bl: 0.0 }),
+                    color: .Some(color_text_primary()),
+                    font: font_bold(),
+                })
+                v.row(tab_key("tab-active-", tab.id), ui.Box {
+                    style: active_st,
+                    h: .Fixed { pt: 32.0 },
+                    w: .Hug,
+                    gap: 6.0,
+                    pad: ui.Insets.xy(12.0, 0.0),
+                    align: ui.Align.Center,
+                }) {
+                    mut v =>
+                    let title_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_primary()), font: font_bold() })
+                    v.text(tab_key("tab-title-", tab.id), tab.title.clone(), title_st)
+                    if !s.is_empty_page {
+                        match price_opt {
+                            .Some(p) => {
+                                let pct_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), font: font_tabular() })
+                                v.text(tab_key("tab-price-", tab.id), market_core.format_price(p, 2), pct_st)
+                            }
+                            .None => {}
+                        }
+                    }
+                    if s.tabs.len() > 1 {
+                        let close_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 4.0, font: font_small(), pad: ui.Insets.xy(5.0, 0.0) })
+                        v.button_styled(tab_key("tab-close-", tab.id), "×", close_st, AppMsg.CloseTab(tab.id))
+                    }
+                }
+            } else {
+                let idle_st: ui.StyleId = v.style(ui.Style {
+                    color: .Some(color_tab_idle()),
+                    hover_bg: .Some(color_surface()),
+                    pressed_bg: .Some(color_surface()),
+                    radius: 8.0,
+                    radii: .Some(ui.CornerRadii { tl: 8.0, tr: 8.0, br: 0.0, bl: 0.0 }),
+                    font: font_body(),
+                    pad: ui.Insets.xy(12.0, 0.0),
+                })
+                v.button_box(tab_key("tab-idle-", tab.id), tab.title.clone(), .Hug, .Fixed { pt: 32.0 }, idle_st, AppMsg.SelectTab(tab.id))
+            }
+            ti += 1
+        }
+        let new_st: ui.StyleId = v.style(ui.Style { color: .Some(color_text_secondary()), hover_bg: .Some(color_surface()), pressed_bg: .Some(color_surface()), radius: 6.0, font: font_bold(), pad: ui.Insets.xy(0.0, 0.0) })
+        v.button_box("tab-new", "+", .Fixed { pt: 28.0 }, .Fixed { pt: 28.0 }, new_st, AppMsg.NewTab)
+        v.spacer("tab-bar-drag-spacer", .Fill, .Fixed { pt: 1.0 })
+        let pill_st: ui.StyleId = match kind {
+            1 | 2 => v.style(ui.Style { bg: .Some(color_surface()), color: .Some(color_up()), hover_bg: .Some(color_surface_selected()), radius: 999.0, font: font_small(), pad: ui.Insets.xy(10.0, 0.0) }),
+            4 => v.style(ui.Style { bg: .Some(color_surface()), color: .Some(color_blood_hover()), hover_bg: .Some(color_surface_selected()), radius: 999.0, font: font_small(), pad: ui.Insets.xy(10.0, 0.0) }),
+            _ => v.style(ui.Style { bg: .Some(color_surface()), color: .Some(color_text_secondary()), hover_bg: .Some(color_surface_selected()), radius: 999.0, font: font_small(), pad: ui.Insets.xy(10.0, 0.0) }),
+        }
+        v.button_styled("tab-tv-pill", pill_label.clone(), pill_st, AppMsg.OpenModal(ActiveModal.TradingViewSettings))
+    }
+}

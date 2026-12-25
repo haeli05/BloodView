@@ -35,6 +35,8 @@ fn test_pane(kind: bars.ChartKind) -> ChartPane {
         last_plot_w: 0.0,
         last_plot_h: 0.0,
         history_requested: false,
+        drag_last_dx: 0.0,
+        drag_last_dy: 0.0,
     }
 }
 
@@ -147,9 +149,9 @@ test "update_pure adds alert and triggers on crossing" {
     AppState.update_pure(mut s, .AlertPriceInputChanged("150"))
     AppState.update_pure(mut s, .AlertAddSubmit)
     assert s.alerts.len() == 1
-    AppState.apply_market_event(mut s, .QuoteUpdate { quote: market_core.Quote { symbol: "NASDAQ:AAPL", last: 140.0, bid: 139.9, ask: 140.1, change: 0.0, change_pct: 0.0, volume: 100.0, exchange: "", description: "", currency: "", update_mode: "", timestamp_ms: 1000 } })
+    AppState.apply_market_event(mut s, .QuoteUpdate { quote: market_core.Quote { symbol: "BINANCE:BTCUSDT", last: 140.0, bid: 139.9, ask: 140.1, change: 0.0, change_pct: 0.0, volume: 100.0, exchange: "", description: "", currency: "", update_mode: "", timestamp_ms: 1000 } })
     assert s.alert_triggers.len() == 0
-    AppState.apply_market_event(mut s, .QuoteUpdate { quote: market_core.Quote { symbol: "NASDAQ:AAPL", last: 160.0, bid: 159.9, ask: 160.1, change: 0.0, change_pct: 0.0, volume: 100.0, exchange: "", description: "", currency: "", update_mode: "", timestamp_ms: 2000 } })
+    AppState.apply_market_event(mut s, .QuoteUpdate { quote: market_core.Quote { symbol: "BINANCE:BTCUSDT", last: 160.0, bid: 159.9, ask: 160.1, change: 0.0, change_pct: 0.0, volume: 100.0, exchange: "", description: "", currency: "", update_mode: "", timestamp_ms: 2000 } })
     assert s.alert_triggers.len() == 1
 }
 
@@ -163,4 +165,115 @@ test "update_pure tradingview connect and clear" {
     AppState.update_pure(mut s, .TvClearCredentials)
     assert s.dirty_clear_creds == true
     assert s.tv_session_input == ""
+}
+
+test "initial defaults are free feeds" {
+    let s = AppState.initial()
+    assert s.tabs.len() == 2
+    assert s.active_tab == 0
+    assert s.panes[0].symbol == "BINANCE:BTCUSDT"
+    assert s.panes[0].source == market_core.DataSource.Binance
+    assert s.panes[1].symbol == "BINANCE:ETHUSDT"
+    assert s.panes[1].source == market_core.DataSource.Binance
+    assert s.panes[2].symbol == "YAHOO:AAPL"
+    assert s.panes[2].source == market_core.DataSource.Yahoo
+    assert s.panes[3].symbol == "YAHOO:NVDA"
+    assert s.panes[3].source == market_core.DataSource.Yahoo
+    assert s.sidebar_open == true
+    assert s.watchlist.len() == 10
+    assert s.watchlist[0] == "BINANCE:BTCUSDT"
+    assert s.watchlist[4] == "YAHOO:AAPL"
+}
+
+test "NewTab creates empty starter tab and SelectTab syncs state" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .NewTab)
+    assert s.tabs.len() == 3
+    assert s.is_empty_page == true
+    assert s.panes.len() == 0
+    assert s.tabs[s.tabs.len() - 1].title == "New Tab"
+    AppState.update_pure(mut s, .SelectSymbol { symbol: "BINANCE:SOLUSDT", source: market_core.DataSource.Binance })
+    assert s.is_empty_page == false
+    assert s.panes.len() == 1
+    assert s.panes[0].symbol == "BINANCE:SOLUSDT"
+    AppState.update_pure(mut s, .SelectTab(0))
+    assert s.active_tab == 0
+    assert s.panes[0].symbol == "BINANCE:BTCUSDT"
+    assert s.panes.len() == 4
+}
+
+test "CloseTab refuses to close last tab and removes other tabs" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .CloseTab(1))
+    assert s.tabs.len() == 1
+    AppState.update_pure(mut s, .CloseTab(0))
+    assert s.tabs.len() == 1
+}
+
+test "WatchlistSelect routes by prefix" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .WatchlistSelect("BINANCE:SOLUSDT"))
+    assert s.panes[0].source == market_core.DataSource.Binance
+    assert s.panes[0].symbol == "BINANCE:SOLUSDT"
+    AppState.update_pure(mut s, .WatchlistSelect("YAHOO:TSLA"))
+    assert s.panes[0].source == market_core.DataSource.Yahoo
+    assert s.panes[0].symbol == "YAHOO:TSLA"
+    AppState.update_pure(mut s, .WatchlistSelect("AAPL"))
+    assert s.panes[0].source == market_core.DataSource.Yahoo
+}
+
+test "TvApplyQuickPaste extracts cookie header" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .TvQuickPasteChanged("Cookie: sessionid=abc123; sessionid_sign=sign456"))
+    AppState.update_pure(mut s, .TvApplyQuickPaste)
+    assert s.tv_session_input == "abc123"
+    assert s.tv_sign_input == "sign456"
+    assert s.tv_auth_mode == TvAuthMode.Cookies
+    assert s.tv_status_detail != ""
+}
+
+test "TvApplyQuickPaste extracts JSON auth_token" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .TvQuickPasteChanged("{\"auth_token\":\"tok123\"}"))
+    AppState.update_pure(mut s, .TvApplyQuickPaste)
+    assert s.tv_token_input == "tok123"
+    assert s.tv_auth_mode == TvAuthMode.AuthToken
+}
+
+test "TvApplyQuickPaste reports missing credentials" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .TvQuickPasteChanged("nothing here"))
+    AppState.update_pure(mut s, .TvApplyQuickPaste)
+    assert s.tv_status_detail == "No TradingView sessionid or auth_token found"
+}
+
+test "TvClearCredentials sets dirty flags and reverts TV panes to free feeds" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .SetDataSource(market_core.DataSource.TradingView))
+    assert s.panes[0].source == market_core.DataSource.TradingView
+    AppState.update_pure(mut s, .TvClearCredentials)
+    assert s.dirty_clear_creds == true
+    assert s.dirty_save_creds == false
+    assert s.panes[0].source == market_core.DataSource.Binance
+    assert s.panes[0].symbol == "BINANCE:BTCUSDT"
+}
+
+test "ChartDrag incremental pan resets on start and end" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .ChartDragStart { pane_id: 0 })
+    assert s.panes[0].drag_last_dx == 0.0
+    AppState.update_pure(mut s, .ChartDragMove { pane_id: 0, dx: 10.0, dy: 0.0, plot_w: 800.0, plot_h: 400.0 })
+    assert s.panes[0].drag_last_dx == 10.0
+    AppState.update_pure(mut s, .ChartDragMove { pane_id: 0, dx: 30.0, dy: 0.0, plot_w: 800.0, plot_h: 400.0 })
+    assert s.panes[0].drag_last_dx == 30.0
+    AppState.update_pure(mut s, .ChartDragEnd { pane_id: 0 })
+    assert s.panes[0].drag_last_dx == 0.0
+    assert s.panes[0].drag_last_dy == 0.0
+}
+
+test "ChartDragMove requests history on cumulative left pan" {
+    let s = AppState.initial()
+    AppState.update_pure(mut s, .ChartDragStart { pane_id: 0 })
+    AppState.update_pure(mut s, .ChartDragMove { pane_id: 0, dx: -50.0, dy: 0.0, plot_w: 800.0, plot_h: 400.0 })
+    assert s.pending_commands.len() == 1
 }
