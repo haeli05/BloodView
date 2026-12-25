@@ -49,6 +49,27 @@ priv fn try_emit(event_tx: std.sync.Sink<market_core.MarketEvent>, move ev: mark
     let _ = event_tx.try_send(move ev)
 }
 
+priv fn build_ws_headers(auth: TvAuthSession) -> Vec<(str, str)> {
+    let headers: Vec<(str, str)> = []
+    headers.push(("Origin", TV_ORIGIN.clone()))
+    headers.push(("User-Agent", TV_USER_AGENT.clone()))
+    if !auth.cookie_header.is_empty() {
+        headers.push(("Cookie", auth.cookie_header.clone()))
+    }
+    headers
+}
+
+priv fn format_auth_error(e: market_core.ProviderError) -> str {
+    match e {
+        .Network { detail } => "auth network error: ${detail}",
+        .Auth { detail } => "auth failed: ${detail}",
+        .ChallengeBlocked { detail } => "challenge blocked: ${detail}",
+        .Protocol { detail } => "protocol error: ${detail}",
+        .RateLimited => "rate limited",
+        .NotFound { symbol } => "not found: ${symbol}",
+    }
+}
+
 priv fn do_search(event_tx: std.sync.Sink<market_core.MarketEvent>, query: str) needs { http.Client } {
     let result: Option<Vec<market_core.Listing>> = try {
         .Some(search_symbols(query, "")?)
@@ -106,29 +127,46 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
         } else {
             pending_trigger = false
         }
+        try_emit(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.Connecting))
+        let auth_err: str = ""
         let auth_opt: Option<TvAuthSession> = try {
             .Some(resolve_auth(creds)?)
         } catch {
-            e => .None,
+            e => {
+                auth_err = format_auth_error(e)
+                .None
+            }
         }
         let auth: TvAuthSession = match auth_opt {
             .Some(a) => a,
             .None => {
-                try_emit(event_tx, move market_core.MarketEvent.Error { message: "auth failed" })
+                let msg_out: str = if auth_err.is_empty() { "auth failed" } else { auth_err }
+                try_emit(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.Error { message: msg_out.clone() }))
+                try_emit(event_tx, move market_core.MarketEvent.Error { message: msg_out })
+                std.sys.Clock.sleep(std.time.millis(1500))
                 continue
             }
         }
+        let headers: Vec<(str, str)> = build_ws_headers(auth)
         let conn_opt: Option<http.WsConn> = try {
-            .Some(http.WsConn.connect(auth.ws_url, [("Origin", TV_ORIGIN), ("User-Agent", TV_USER_AGENT)], .None, http.WsDialConfig {})?)
+            .Some(http.WsConn.connect(auth.ws_url, headers.view_of(), .None, http.WsDialConfig {})?)
         } catch {
             e => .None,
         }
         let conn: http.WsConn = match conn_opt {
             .Some(c) => c,
             .None => {
-                try_emit(event_tx, move market_core.MarketEvent.Error { message: "websocket connect failed" })
+                let msg_out: str = "websocket connect failed"
+                try_emit(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.Error { message: msg_out.clone() }))
+                try_emit(event_tx, move market_core.MarketEvent.Error { message: msg_out })
+                std.sys.Clock.sleep(std.time.millis(1500))
                 continue
             }
+        }
+        if auth.is_pro {
+            try_emit(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.ConnectedPro { username: auth.username.clone(), plan: auth.plan.clone() }))
+        } else {
+            try_emit(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.ConnectedFree))
         }
         let cs: str = try {
             random_session_id("cs")?
@@ -143,15 +181,11 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
         let have_chart: bool = !pend_is_watch
         let have_quote: bool = true
         let chart_cs: str = cs.clone()
-        let chart_series_id: str = "ser_1"
-        let chart_s_id: str = try {
-            random_session_id("s")?
-        } catch {
-            e => "s_fallback",
-        }
-        if !auth.auth_token.is_empty() && auth.auth_token != "unauthorized_user_token" {
-            try_send_json(mut conn, msg_set_auth_token(auth.auth_token))
-        }
+        let chart_sym_id: str = "sds_sym_1"
+        let chart_series_id: str = "sds_1"
+        let chart_s_id: str = "s1"
+        let auth_tok: str = if auth.auth_token.is_empty() { "unauthorized_user_token" } else { auth.auth_token.clone() }
+        try_send_json(mut conn, msg_set_auth_token(auth_tok))
         try_send_json(mut conn, msg_set_locale("en", "US"))
         try_send_json(mut conn, msg_chart_create_session(cs))
         try_send_json(mut conn, msg_switch_timezone(cs, "Etc/UTC"))
@@ -160,8 +194,8 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
         if pend_is_watch {
             try_send_json(mut conn, msg_quote_add_symbols(qs, pend_watch.view_of()))
         } else {
-            try_send_json(mut conn, msg_resolve_symbol(cs, "main", pend_symbol.clone(), "regular", "default"))
-            try_send_json(mut conn, msg_create_series(cs, chart_series_id, chart_s_id, "chart", market_core.Timeframe.tv_resolution(pend_tf), pend_bars))
+            try_send_json(mut conn, msg_resolve_symbol(cs, chart_sym_id, pend_symbol.clone(), "regular", "splits"))
+            try_send_json(mut conn, msg_create_series(cs, chart_series_id, chart_s_id, chart_sym_id, market_core.Timeframe.tv_resolution(pend_tf), pend_bars))
             try_send_json(mut conn, msg_quote_add_symbols(qs, [pend_symbol.clone()]))
         }
         let poll_done: bool = false
@@ -274,6 +308,9 @@ pub fn run_tv_worker(cmd_rx: std.sync.Channel<TvCommand>, event_tx: std.sync.Sin
         conn.abort()
         if pend_from_poll || reconnect_pending {
             pending_trigger = true
+        } else {
+            try_emit(event_tx, move market_core.MarketEvent.Connection(market_core.ConnectionState.Error { message: "websocket disconnected" }))
+            std.sys.Clock.sleep(std.time.millis(1500))
         }
     }
 }
@@ -295,21 +332,16 @@ pub fn smoke_test_live(symbol: str, creds: market_core.TvCredentials) -> str nee
     } catch {
         e => fail .Network { detail: "random failed" },
     }
-    let s_id: str = try {
-        random_session_id("s")?
-    } catch {
-        e => fail .Network { detail: "random failed" },
-    }
+    let headers: Vec<(str, str)> = build_ws_headers(auth)
     let conn: http.WsConn = try {
-        http.WsConn.connect(auth.ws_url, [("Origin", TV_ORIGIN), ("User-Agent", TV_USER_AGENT)], .None, http.WsDialConfig {})?
+        http.WsConn.connect(auth.ws_url, headers.view_of(), .None, http.WsDialConfig {})?
     } catch {
         e => fail .Network { detail: "websocket connect failed" },
     }
     let send_failed: bool = false
-    if !auth.auth_token.is_empty() && auth.auth_token != "unauthorized_user_token" {
-        if !try_send_json(mut conn, msg_set_auth_token(auth.auth_token)) {
-            send_failed = true
-        }
+    let auth_tok: str = if auth.auth_token.is_empty() { "unauthorized_user_token" } else { auth.auth_token.clone() }
+    if !try_send_json(mut conn, msg_set_auth_token(auth_tok)) {
+        send_failed = true
     }
     if !try_send_json(mut conn, msg_set_locale("en", "US")) {
         send_failed = true
@@ -320,10 +352,10 @@ pub fn smoke_test_live(symbol: str, creds: market_core.TvCredentials) -> str nee
     if !try_send_json(mut conn, msg_switch_timezone(cs, "Etc/UTC")) {
         send_failed = true
     }
-    if !try_send_json(mut conn, msg_resolve_symbol(cs, "main", symbol, "regular", "default")) {
+    if !try_send_json(mut conn, msg_resolve_symbol(cs, "sds_sym_1", symbol, "regular", "splits")) {
         send_failed = true
     }
-    if !try_send_json(mut conn, msg_create_series(cs, "ser_1", s_id, "chart", "15", 50u64)) {
+    if !try_send_json(mut conn, msg_create_series(cs, "sds_1", "s1", "sds_sym_1", "15", 50u64)) {
         send_failed = true
     }
     if !try_send_json(mut conn, msg_quote_create_session(qs)) {
@@ -341,6 +373,7 @@ pub fn smoke_test_live(symbol: str, creds: market_core.TvCredentials) -> str nee
     }
     let bars_seen: u64 = 0
     let quotes_seen: u64 = 0
+    let last_err: str = ""
     let done: bool = false
     let iter: u64 = 0
     while iter < 160 && !done {
@@ -384,6 +417,9 @@ pub fn smoke_test_live(symbol: str, creds: market_core.TvCredentials) -> str nee
                                                 .QuoteData { .. } => {
                                                     quotes_seen += 1
                                                 }
+                                                .ProtocolError { method, detail } => {
+                                                    last_err = "${method}:${detail}"
+                                                }
                                                 _ => (),
                                             }
                                         }
@@ -399,5 +435,9 @@ pub fn smoke_test_live(symbol: str, creds: market_core.TvCredentials) -> str nee
     conn.abort()
     let out: str = "smoke ok symbol=${symbol} bars=${bars_seen} quotes=${quotes_seen} ws_url="
     out.push(auth.ws_url)
+    if !last_err.is_empty() {
+        out.push(" err=")
+        out.push(last_err)
+    }
     out
 }

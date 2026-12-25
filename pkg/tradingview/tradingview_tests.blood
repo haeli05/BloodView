@@ -126,19 +126,13 @@ test "protocol: msg_switch_timezone contains timezone" {
 }
 
 test "protocol: msg_resolve_symbol contains symbol" {
-    let s: str = msg_resolve_symbol("cs_1", "main", "BINANCE:BTCUSDT", "regular", "default")
-    assert s.contains("resolve_symbol")
-    assert s.contains("BINANCE:BTCUSDT")
+    let s: str = msg_resolve_symbol("cs_1", "sds_sym_1", "BINANCE:BTCUSDT", "regular", "splits")
+    assert s == "{\"m\":\"resolve_symbol\",\"p\":[\"cs_1\",\"sds_sym_1\",\"={\\\"adjustment\\\":\\\"splits\\\",\\\"session\\\":\\\"regular\\\",\\\"symbol\\\":\\\"BINANCE:BTCUSDT\\\"}\"]}"
 }
 
 test "protocol: msg_create_series contains parameters" {
-    let s: str = msg_create_series("cs_1", "ser_1", "s_1", "chart", "15", 50)
-    assert s.contains("create_series")
-    assert s.contains("ser_1")
-    assert s.contains("s_1")
-    assert s.contains("chart")
-    assert s.contains("15")
-    assert s.contains("50")
+    let s: str = msg_create_series("cs_1", "sds_1", "s1", "sds_sym_1", "15", 50)
+    assert s == "{\"m\":\"create_series\",\"p\":[\"cs_1\",\"sds_1\",\"s1\",\"sds_sym_1\",\"15\",50,\"\"]}"
 }
 
 test "protocol: msg_modify_series and msg_request_more_data" {

@@ -142,7 +142,7 @@ priv fn extract_bars_from_object(v: std.json.Value, closed: bool) -> Vec<market_
         }
         .None => (),
     }
-    let suffixes: [str] = ["sds_1", "sds_2", "sds_3", "sds_4", "sds_5", "sds_6", "sds_7", "sds_8"]
+    let suffixes: [str] = ["sds_1", "sds_2", "sds_3", "sds_4", "sds_5", "sds_6", "sds_7", "sds_8", "ser_1"]
     for suf in suffixes {
         match v.get_view(suf) {
             .Some(child) => {
@@ -236,6 +236,13 @@ pub fn msg_switch_timezone(cs: str, tz: str) -> str {
 }
 
 pub fn msg_resolve_symbol(cs: str, sym_id: str, tv_symbol: str, session_mode: str, adjustment: str) -> str {
+    let spec: str = "={\"adjustment\":"
+    spec.push(std.json.encode(adjustment))
+    spec.push(",\"session\":")
+    spec.push(std.json.encode(session_mode))
+    spec.push(",\"symbol\":")
+    spec.push(std.json.encode(tv_symbol))
+    spec.push("}")
     let out: str = "{\"m\":"
     out.push(std.json.encode("resolve_symbol"))
     out.push(",\"p\":[")
@@ -243,11 +250,7 @@ pub fn msg_resolve_symbol(cs: str, sym_id: str, tv_symbol: str, session_mode: st
     out.push(",")
     out.push(std.json.encode(sym_id))
     out.push(",")
-    out.push(std.json.encode(tv_symbol))
-    out.push(",")
-    out.push(std.json.encode(session_mode))
-    out.push(",")
-    out.push(std.json.encode(adjustment))
+    out.push(std.json.encode(spec))
     out.push("]}")
     out
 }
@@ -267,7 +270,7 @@ pub fn msg_create_series(cs: str, series_id: str, s_id: str, sym_id: str, tv_res
     out.push(std.json.encode(tv_res))
     out.push(",")
     std.text.push_u64(mut out, bars)
-    out.push("]}")
+    out.push(",\"\"]}")
     out
 }
 
